@@ -128,8 +128,11 @@ static BL_INLINE_NODEBUG bool size_fits_32_bits(size_t size) noexcept {
 // Object Layer - Helper Structures
 // --------------------------------
 
+//! Flags used by ImplHeader.
 enum class ImplFlags : uint8_t {
+  //! No flags specified.
   kNone = 0x00u,
+  //! Object contains external data.
   kExternalData = 0x01u
 };
 BL_DEFINE_ENUM_FLAGS(ImplFlags)
@@ -140,7 +143,7 @@ struct ImplHeader {
   size_t ref_count;
   //! Offset to subtract from `impl` to get a correct pointer to pass to the underlying memory allocator.
   uint8_t allocator_offset;
-  //! Flags designed
+  //! Impl flags - at the moment the purpose of flags is to specify whether the object uses external data.
   ImplFlags impl_flags;
   //! Data that can be used freely by Impl, never touched by object allocator nor underlying object layer.
   uint8_t impl_data[16 - (sizeof(size_t) + sizeof(uint8_t) * 2)];

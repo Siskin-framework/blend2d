@@ -4324,7 +4324,7 @@ static BLResult attach(BLContextCore* self, RasterContextImpl* ctx_impl, BLImage
     // Step 3: Initialize pipeline runtime (JIT or fixed).
 #if !defined(BL_BUILD_NO_JIT)
     if (!(options->flags & BL_CONTEXT_CREATE_FLAG_DISABLE_JIT)) {
-      pipe_runtime = &Pipeline::JIT::JITPipeRuntime::_global;
+      pipe_runtime = &Pipeline::JIT::jit_rt;
 
       if (options->flags & BL_CONTEXT_CREATE_FLAG_ISOLATED_JIT_RUNTIME) {
         // Create an isolated `BLPipeGenRuntime` if specified. It will be used to store all functions
@@ -4357,7 +4357,7 @@ static BLResult attach(BLContextCore* self, RasterContextImpl* ctx_impl, BLImage
 #endif
 
     if (!pipe_runtime) {
-      pipe_runtime = &Pipeline::PipeStaticRuntime::_global;
+      pipe_runtime = &Pipeline::static_rt;
     }
 
     // Step 4: Allocate zeroed memory for the user thread and all worker threads.
@@ -4533,7 +4533,7 @@ static BLResult detach(BLContextCore* self) noexcept {
   // Important as the user doesn't have to restore all states, in that case we basically need to iterate
   // over all of them and release resources they hold.
   discard_states(ctx_impl, nullptr);
-  bl_call_dtor(ctx_impl->internal_state.stroke_options);
+  bl_call_dtor(ctx_impl->internal_state.stroke_options.dcast());
 
   ContextFlags context_flags = ctx_impl->context_flags;
   if (bl_test_flag(context_flags, ContextFlags::kFetchDataFill)) {
@@ -4574,7 +4574,7 @@ static BLResult detach(BLContextCore* self) noexcept {
 
 static BL_NOINLINE BLResult free_context(RasterContextImpl* ctx_impl) noexcept {
   void* impl_storage = static_cast<void*>(ctx_impl);
-  ctx_impl->~RasterContextImpl();
+  bl_call_dtor(*ctx_impl);
   return ObjectLayer::dealloc_impl(impl_storage);
 }
 

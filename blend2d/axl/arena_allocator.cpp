@@ -159,10 +159,10 @@ void* ArenaAllocator::_alloc(size_t size, size_t alignment) noexcept {
   size_t default_block_size_shift = bl_min<size_t>(_block_count + _min_block_size_shift, _max_block_size_shift);
   size_t default_block_size = size_t(1) << default_block_size_shift;
 
-  // Allocate a new block. We have to accommodate all possible overheads so after the memory is allocated and then
-  // properly aligned there will be size for the requested memory. In 99.9999% cases this is never a problem, but
-  // we must be sure that even rare border cases would allocate properly.
-  size_t alignment_overhead = required_block_alignment - bl_min<size_t>(required_block_alignment, BL_ALLOC_ALIGNMENT);
+  // Allow for padding after the header even when malloc() satisfies the required alignment.
+  size_t base_alignment = bl_min<size_t>(required_block_alignment, BL_ALLOC_ALIGNMENT);
+  size_t header_padding = axl::align_up_diff(kBlockSize, base_alignment);
+  size_t alignment_overhead = required_block_alignment - base_alignment + header_padding;
   size_t block_size_overhead = kBlockSize + BL_ALLOC_OVERHEAD + alignment_overhead;
 
   // If the requested size is larger than a default calculated block size -> increase block size so the allocation

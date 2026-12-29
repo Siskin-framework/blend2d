@@ -678,7 +678,7 @@ BL_API_IMPL bool bl_var_equals(const BLObjectCore* a, const BLObjectCore* b) noe
     case BL_OBJECT_TYPE_IMAGE:
       return bl_image_equals(static_cast<const BLImageCore*>(a), static_cast<const BLImageCore*>(b));
 
-    case BL_OBJECT_TYPE_PATH:
+    case BL_OBJECT_TYPE_PATH_D:
       return bl_path_equals(static_cast<const BLPathCore*>(a), static_cast<const BLPathCore*>(b));
 
     case BL_OBJECT_TYPE_FONT:

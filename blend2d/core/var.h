@@ -288,60 +288,92 @@ public:
   [[nodiscard]]
   BL_INLINE_NODEBUG BLObjectType type() const noexcept { return _d.type(); }
 
-  //! Tests whether this `BLVar` instance represents a `BLArray<T>` storing any supported type.
-  [[nodiscard]] BL_INLINE_NODEBUG bool is_array() const noexcept { return _d.is_array(); }
-  //! Tests whether this `BLVar` instance represents `BLBitArray`.
-  [[nodiscard]] BL_INLINE_NODEBUG bool is_bit_array() const noexcept { return _d.is_bit_array(); }
-  //! Tests whether this `BLVar` instance represents a boxed `bool` value.
-  [[nodiscard]] BL_INLINE_NODEBUG bool is_bool() const noexcept { return _d.is_bool(); }
-  //! Tests whether this `BLVar` instance represents `BLContext`.
-  [[nodiscard]] BL_INLINE_NODEBUG bool is_context() const noexcept { return _d.is_context(); }
-  //! Tests whether this `BLVar` instance represents a boxed `double` value.
-  [[nodiscard]] BL_INLINE_NODEBUG bool is_float64() const noexcept { return _d.is_float64(); }
-  //! Tests whether this `BLVar` instance represents `BLFont`.
-  [[nodiscard]] BL_INLINE_NODEBUG bool is_font() const noexcept { return _d.is_font(); }
-  //! Tests whether this `BLVar` instance represents `BLFontData`.
-  [[nodiscard]] BL_INLINE_NODEBUG bool is_font_data() const noexcept { return _d.is_font_data(); }
-  //! Tests whether this `BLVar` instance represents `BLFontFace`.
-  [[nodiscard]] BL_INLINE_NODEBUG bool is_font_face() const noexcept { return _d.is_font_face(); }
-  //! Tests whether this `BLVar` instance represents `BLFontManager`.
-  [[nodiscard]] BL_INLINE_NODEBUG bool is_font_manager() const noexcept { return _d.is_font_manager(); }
-  //! Tests whether this `BLVar` instance represents `BLGlyphBuffer`.
-  [[nodiscard]] BL_INLINE_NODEBUG bool is_glyph_buffer() const noexcept { return _d.is_glyph_buffer(); }
-  //! Tests whether this `BLVar` instance represents `BLGradient`.
-  [[nodiscard]] BL_INLINE_NODEBUG bool is_gradient() const noexcept { return _d.is_gradient(); }
-  //! Tests whether this `BLVar` instance represents `BLImage`.
-  [[nodiscard]] BL_INLINE_NODEBUG bool is_image() const noexcept { return _d.is_image(); }
-  //! Tests whether this `BLVar` instance represents `BLImageCodec`.
-  [[nodiscard]] BL_INLINE_NODEBUG bool is_image_codec() const noexcept { return _d.is_image_codec(); }
-  //! Tests whether this `BLVar` instance represents `BLImageDecoder`.
-  [[nodiscard]] BL_INLINE_NODEBUG bool is_image_decoder() const noexcept { return _d.is_image_decoder(); }
-  //! Tests whether this `BLVar` instance represents `BLImageEncoder`.
-  [[nodiscard]] BL_INLINE_NODEBUG bool is_image_encoder() const noexcept { return _d.is_image_encoder(); }
-  //! Tests whether this `BLVar` instance represents a boxed `int64_t` value.
-  [[nodiscard]] BL_INLINE_NODEBUG bool is_int64() const noexcept { return _d.is_int64(); }
-  //! Tests whether this `BLVar` instance represents a null value.
-  [[nodiscard]] BL_INLINE_NODEBUG bool is_null() const noexcept { return _d.is_null(); }
-  //! Tests whether this `BLVar` instance represents `BLPath`.
-  [[nodiscard]] BL_INLINE_NODEBUG bool is_path() const noexcept { return _d.is_path(); }
-  //! Tests whether this `BLVar` instance represents `BLPattern.`
-  [[nodiscard]] BL_INLINE_NODEBUG bool is_pattern() const noexcept { return _d.is_pattern(); }
   //! Tests whether this `BLVar` instance represents `BLString`.
   [[nodiscard]] BL_INLINE_NODEBUG bool is_string() const noexcept { return _d.is_string(); }
+
+  //! Tests whether this `BLVar` instance represents `BLArray<int8_t>`.
+  [[nodiscard]] BL_INLINE_NODEBUG bool is_array_i8() const noexcept { return _d.is_array_i8(); }
+  //! Tests whether this `BLVar` instance represents `BLArray<uint8_t>`.
+  [[nodiscard]] BL_INLINE_NODEBUG bool is_array_u8() const noexcept { return _d.is_array_u8(); }
+  //! Tests whether this `BLVar` instance represents `BLArray<int16_t>`.
+  [[nodiscard]] BL_INLINE_NODEBUG bool is_array_i16() const noexcept { return _d.is_array_i16(); }
+  //! Tests whether this `BLVar` instance represents `BLArray<uint16_t>`.
+  [[nodiscard]] BL_INLINE_NODEBUG bool is_array_u16() const noexcept { return _d.is_array_u16(); }
+  //! Tests whether this `BLVar` instance represents `BLArray<int32_t>`.
+  [[nodiscard]] BL_INLINE_NODEBUG bool is_array_i32() const noexcept { return _d.is_array_i32(); }
+  //! Tests whether this `BLVar` instance represents `BLArray<uint32_t>`.
+  [[nodiscard]] BL_INLINE_NODEBUG bool is_array_u32() const noexcept { return _d.is_array_u32(); }
+  //! Tests whether this `BLVar` instance represents `BLArray<int64_t>`.
+  [[nodiscard]] BL_INLINE_NODEBUG bool is_array_i64() const noexcept { return _d.is_array_i64(); }
+  //! Tests whether this `BLVar` instance represents `BLArray<uint64_t>`.
+  [[nodiscard]] BL_INLINE_NODEBUG bool is_array_u64() const noexcept { return _d.is_array_u64(); }
+
+  //! Tests whether this `BLVar` instance represents `BLBitArray`.
+  [[nodiscard]] BL_INLINE_NODEBUG bool is_bit_array() const noexcept { return _d.is_bit_array(); }
+  //! Tests whether this `BLVar` instance represents `BLCoverageSet`.
+  [[nodiscard]] BL_INLINE_NODEBUG bool is_coverage_set() const noexcept { return _d.is_coverage_set(); }
+
+  //! Tests whether this `BLVar` instance represents `BLPath`.
+  [[nodiscard]] BL_INLINE_NODEBUG bool is_path() const noexcept { return _d.is_path(); }
+  //! Tests whether this `BLVar` instance represents `BLStrokeOptions`.
+  [[nodiscard]] BL_INLINE_NODEBUG bool is_stroke_options() const noexcept { return _d.is_stroke_options(); }
+
+  //! Tests whether this `BLVar` instance represents `BLImage`.
+  [[nodiscard]] BL_INLINE_NODEBUG bool is_image() const noexcept { return _d.is_image(); }
+
+  //! Tests whether this `BLVar` instance represents `BLFont`.
+  [[nodiscard]] BL_INLINE_NODEBUG bool is_font() const noexcept { return _d.is_font(); }
+  //! Tests whether this `BLVar` instance represents `BLFontFeatureSettings`.
+  [[nodiscard]] BL_INLINE_NODEBUG bool is_font_feature_settings() const noexcept { return _d.is_font_feature_settings(); }
+  //! Tests whether this `BLVar` instance represents `BLFontVariationSettings`.
+  [[nodiscard]] BL_INLINE_NODEBUG bool is_font_variation_settings() const noexcept { return _d.is_font_variation_settings(); }
+
+  //! Tests whether this `BLVar` instance represents a boxed `bool` value.
+  [[nodiscard]] BL_INLINE_NODEBUG bool is_bool() const noexcept { return _d.is_bool(); }
+  //! Tests whether this `BLVar` instance represents a boxed `int64_t` value.
+  [[nodiscard]] BL_INLINE_NODEBUG bool is_int64() const noexcept { return _d.is_int64(); }
+  //! Tests whether this `BLVar` instance represents a boxed `uint64_t` value.
+  [[nodiscard]] BL_INLINE_NODEBUG bool is_uint64() const noexcept { return _d.is_uint64(); }
+  //! Tests whether this `BLVar` instance represents a boxed `double` value.
+  [[nodiscard]] BL_INLINE_NODEBUG bool is_float64() const noexcept { return _d.is_float64(); }
+
+  //! Tests whether this `BLVar` instance represents a null value.
+  [[nodiscard]] BL_INLINE_NODEBUG bool is_null() const noexcept { return _d.is_null(); }
   //! Tests whether this `BLVar` instance represents boxed `BLRgba32`.
   [[nodiscard]] BL_INLINE_NODEBUG bool is_rgba32() const noexcept { return _d.is_rgba32(); }
   //! Tests whether this `BLVar` instance represents boxed `BLRgba64`.
   [[nodiscard]] BL_INLINE_NODEBUG bool is_rgba64() const noexcept { return _d.is_rgba64(); }
   //! Tests whether this `BLVar` instance represents boxed `BLRgba`.
   [[nodiscard]] BL_INLINE_NODEBUG bool is_rgba() const noexcept { return _d.is_rgba(); }
-  //! Tests whether this `BLVar` instance represents a boxed `uint64_t` value.
-  [[nodiscard]] BL_INLINE_NODEBUG bool is_uint64() const noexcept { return _d.is_uint64(); }
-  //! Tests whether this `BLVar` instance represents `BLCoverageSet`.
-  [[nodiscard]] BL_INLINE_NODEBUG bool is_coverage_set() const noexcept { return _d.is_coverage_set(); }
+  //! Tests whether this `BLVar` instance represents `BLGradient`.
+  [[nodiscard]] BL_INLINE_NODEBUG bool is_gradient() const noexcept { return _d.is_gradient(); }
+  //! Tests whether this `BLVar` instance represents `BLPattern.`
+  [[nodiscard]] BL_INLINE_NODEBUG bool is_pattern() const noexcept { return _d.is_pattern(); }
 
+  //! Tests whether this `BLVar` instance represents `BLGlyphBuffer`.
+  [[nodiscard]] BL_INLINE_NODEBUG bool is_glyph_buffer() const noexcept { return _d.is_glyph_buffer(); }
+
+  //! Tests whether this `BLVar` instance represents `BLContext`.
+  [[nodiscard]] BL_INLINE_NODEBUG bool is_context() const noexcept { return _d.is_context(); }
+  //! Tests whether this `BLVar` instance represents `BLPathEffect`.
+  [[nodiscard]] BL_INLINE_NODEBUG bool is_path_effect() const noexcept { return _d.is_path_effect(); }
+  //! Tests whether this `BLVar` instance represents `BLImageCodec`.
+  [[nodiscard]] BL_INLINE_NODEBUG bool is_image_codec() const noexcept { return _d.is_image_codec(); }
+  //! Tests whether this `BLVar` instance represents `BLImageDecoder`.
+  [[nodiscard]] BL_INLINE_NODEBUG bool is_image_decoder() const noexcept { return _d.is_image_decoder(); }
+  //! Tests whether this `BLVar` instance represents `BLImageEncoder`.
+  [[nodiscard]] BL_INLINE_NODEBUG bool is_image_encoder() const noexcept { return _d.is_image_encoder(); }
+  //! Tests whether this `BLVar` instance represents `BLFontData`.
+  [[nodiscard]] BL_INLINE_NODEBUG bool is_font_data() const noexcept { return _d.is_font_data(); }
+  //! Tests whether this `BLVar` instance represents `BLFontFace`.
+  [[nodiscard]] BL_INLINE_NODEBUG bool is_font_face() const noexcept { return _d.is_font_face(); }
+  //! Tests whether this `BLVar` instance represents `BLFontManager`.
+  [[nodiscard]] BL_INLINE_NODEBUG bool is_font_manager() const noexcept { return _d.is_font_manager(); }
+
+  //! Tests whether this `BLVar` instance represents a `BLArray<T>` storing any supported type.
+  [[nodiscard]] BL_INLINE_NODEBUG bool is_array() const noexcept { return _d.is_array(); }
   //! Tests whether this `BLVar` instance represents a boxed int64_t` or `uint64_t` value.
-  [[nodiscard]] BL_INLINE_NODEBUG bool is_integer() const noexcept { return _d.is_type_between(BL_OBJECT_TYPE_INT64, BL_OBJECT_TYPE_UINT64); }
-
+  [[nodiscard]] BL_INLINE_NODEBUG bool is_integer() const noexcept { return _d.is_integer(); }
   //! Tests whether this `BLVar` instance is a style that can be used with the rendering context.
   [[nodiscard]] BL_INLINE_NODEBUG bool is_style() const noexcept { return _d.is_style(); }
 

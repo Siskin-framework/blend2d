@@ -23,9 +23,9 @@ class PipeStaticRuntime : public PipeRuntime {
 public:
   PipeStaticRuntime() noexcept;
   ~PipeStaticRuntime() noexcept;
-
-  static axl::Wrap<PipeStaticRuntime> _global;
 };
+
+extern axl::Wrap<PipeStaticRuntime> static_rt;
 
 } // {bl::Pipeline}
 

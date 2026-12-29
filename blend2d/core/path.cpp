@@ -44,7 +44,7 @@ static BL_INLINE BLResult alloc_impl(BLPathCore* self, ObjectImplSize impl_size)
   size_t byte_capacity = capacity_from_impl_size(impl_size);
   BL_ASSERT(byte_capacity <= kMaxDataSize);
 
-  BL_PROPAGATE(ObjectLayer::alloc_impl_t<PathPrivateImpl>(self, BL_OBJECT_TYPE_PATH, impl_size));
+  BL_PROPAGATE(ObjectLayer::alloc_impl_t<PathPrivateImpl>(self, BL_OBJECT_TYPE_PATH_D, impl_size));
 
   PathPrivateImpl* impl = ObjectLayer::get_impl(self);
   self->_d.dyn.data_or_virt.ptr = axl::offset_ptr<void>(impl, sizeof(PathPrivateImpl));
@@ -2359,6 +2359,71 @@ BL_API_IMPL BLResult bl_path_get_closest_vertex(const BLPathCore* self, const BL
 // Path - API - Hit Test
 // =====================
 
+namespace bl::PathDetail {
+
+// Find the crossing of a Y-monotonic cubic span with a horizontal ray.
+static double cubic_x_at_y(const BLPoint* p, double y) noexcept {
+  // Start at the nearer endpoint to retain precision when the parameter is close to an endpoint.
+  bool reverse = bl_abs(p[3].y - y) < bl_abs(p[0].y - y);
+  const BLPoint& p0 = p[reverse ? 3 : 0];
+  const BLPoint& p3 = p[reverse ? 0 : 3];
+  double y0 = p0.y - y;
+  if (y0 == 0.0)
+    return p0.x;
+
+  const BLPoint& p1 = p[reverse ? 2 : 1];
+  const BLPoint& p2 = p[reverse ? 1 : 2];
+  double y1 = p1.y - y;
+  double y2 = p2.y - y;
+  double y3 = p3.y - y;
+
+  double t_min = 0.0;
+  double t_max = 1.0;
+  double t = y0 / (y0 - y3);
+  if (!(t > t_min && t < t_max))
+    t = 0.5;
+
+  for (uint32_t i = 0;; i++) {
+    // Evaluate the offset directly. The last two de Casteljau ordinates also give the derivative.
+    double y01 = Math::lerp(y0, y1, t);
+    double y12 = Math::lerp(y1, y2, t);
+    double y23 = Math::lerp(y2, y3, t);
+    double y012 = Math::lerp(y01, y12, t);
+    double y123 = Math::lerp(y12, y23, t);
+    double error = Math::lerp(y012, y123, t);
+    if (error == 0.0)
+      break;
+
+    if ((error < 0.0) == (y0 < 0.0))
+      t_min = t;
+    else
+      t_max = t;
+
+    if (i < 8u) {
+      double next_t = t - error / (3.0 * (y123 - y012));
+      if (next_t == t)
+        break;
+      if (next_t > t_min && next_t < t_max) {
+        t = next_t;
+        continue;
+      }
+    }
+
+    // Nonnegative doubles are ordered by their bit patterns. Bisecting that range keeps the
+    // number of steps bounded even when the bracket extends across many exponents near zero.
+    uint64_t lo = std::bit_cast<uint64_t>(t_min);
+    uint64_t hi = std::bit_cast<uint64_t>(t_max);
+    if (hi - lo <= 1u)
+      break;
+    t = std::bit_cast<double>(lo + (hi - lo) / 2u);
+  }
+
+  Geometry::Cubic cubic(p0, p1, p2, p3);
+  return Geometry::cubic_evaluate_precise(Geometry::cubic_ref(cubic), t).x;
+}
+
+} // {bl::PathDetail}
+
 BL_API_IMPL BLHitTest bl_path_hit_test(const BLPathCore* self, const BLPoint* p_, BLFillRule fill_rule) noexcept {
   BL_USING_DETAIL(bl::PathDetail);
   BL_ASSERT(ObjectLayer::is_object_valid(self));
@@ -2460,14 +2525,7 @@ OnLine:
             max_y = bl_max(spline_ptr[0].y, spline_ptr[2].y);
 
             if (pt.y >= min_y && pt.y < max_y) {
-              int dir = 0;
-
-              if (spline_ptr[0].y < spline_ptr[2].y) {
-                dir = 1;
-              }
-              else if (spline_ptr[0].y > spline_ptr[2].y) {
-                dir = -1;
-              }
+              int dir = spline_ptr[2].y > spline_ptr[0].y ? 1 : -1;
 
               // It should be only possible to have zero or one solution.
               double ti[2];
@@ -2479,11 +2537,9 @@ OnLine:
               if (Math::quad_roots(ti, qc.a.y, qc.b.y, qc.c.y - pt.y, 0.0, 1.0) >= 1u) {
                 ix = Math::madd(Math::madd(qc.a.x, ti[0], qc.b.x), ti[0], qc.c.x);
               }
-              else if (pt.y - min_y < max_y - pt.y) {
-                ix = p[0].x;
-              }
               else {
-                ix = p[2].x;
+                bool near_min = pt.y - min_y < max_y - pt.y;
+                ix = (near_min == (dir > 0)) ? spline_ptr[0].x : spline_ptr[2].x;
               }
 
               if (pt.x >= ix) {
@@ -2574,11 +2630,9 @@ OnLine:
                                        nc.y - pt.y, ta, tb) >= 1) {
                 ix = Math::madd(Math::madd(na.x, ti[0], nb.x), ti[0], nc.x) / Math::madd(Math::madd(da, ti[0], db), ti[0], 1.0);
               }
-              else if (pt.y - span_min_y < span_max_y - pt.y) {
-                ix = xa;
-              }
               else {
-                ix = xb;
+                bool near_min = pt.y - span_min_y < span_max_y - pt.y;
+                ix = (near_min == (dir > 0)) ? xa : xb;
               }
 
               if (pt.x >= ix)
@@ -2628,31 +2682,11 @@ OnLine:
             max_y = bl_max(spline_ptr[0].y, spline_ptr[3].y);
 
             if (pt.y >= min_y && pt.y < max_y) {
-              int dir = 0;
-              if (spline_ptr[0].y < spline_ptr[3].y)
-                dir = 1;
-              else if (spline_ptr[0].y > spline_ptr[3].y)
-                dir = -1;
-
-              // It should be only possible to have zero or one solution.
-              double ti[3];
-              double ix;
-
-              Geometry::CubicCoefficients cc = Geometry::cubic_coefficients(Geometry::cubic_ref(spline_ptr));
-
-              // { At^3 + Bt^2 + Ct + D } -> { ((At + B)t + C)t + D }
-              if (Math::cubic_roots(ti, cc.a.y, cc.b.y, cc.c.y, cc.d.y - pt.y, Math::kAfter0, Math::kBefore1) >= 1) {
-                ix = Math::madd(Math::madd(Math::madd(cc.a.x, ti[0], cc.b.x), ti[0], cc.c.x), ti[0], cc.d.x);
-              }
-              else if (pt.y - min_y < max_y - pt.y) {
-                ix = spline_ptr[0].x;
-              }
-              else {
-                ix = spline_ptr[3].x;
-              }
-
-              if (pt.x >= ix) {
-                winding_number += dir;
+              // The control points bound the crossing in X.
+              double min_x = bl_min(spline_ptr[0].x, spline_ptr[1].x, spline_ptr[2].x, spline_ptr[3].x);
+              double max_x = bl_max(spline_ptr[0].x, spline_ptr[1].x, spline_ptr[2].x, spline_ptr[3].x);
+              if (pt.x >= min_x && (pt.x >= max_x || pt.x >= cubic_x_at_y(spline_ptr, pt.y))) {
+                winding_number += spline_ptr[3].y > spline_ptr[0].y ? 1 : -1;
               }
             }
           } while ((spline_ptr += 3) != spline_end);

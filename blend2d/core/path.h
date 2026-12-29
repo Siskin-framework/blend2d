@@ -228,7 +228,7 @@ struct BLPathImpl {};
 //! 2D vector path [C API].
 struct BLPathCore BL_INHERITS_FROM(BLObjectCore) {
   BL_DEFINE_OBJECT(BLPath, bl::ObjectLayer::ObjectInfo<
-    BL_OBJECT_TYPE_PATH,
+    BL_OBJECT_TYPE_PATH_D,
     bl::ObjectLayer::ObjectMode::kDyn,
     bl::ObjectLayer::ObjectLayout::kPath>
   )

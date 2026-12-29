@@ -500,7 +500,7 @@ bool BenchApp::parse_command_line() {
   _isolated = _cmd_line.has_arg("--isolated");
 
   const char* comp_op_string = _cmd_line.get_arg("--comp_op", nullptr);
-  const char* backend_string = _cmd_line.get_arg("--backend", nullptr);
+  const char* backend_string = _cmd_line.get_arg("--backends", nullptr);
 
   if (_width < 10|| _width > 4096) {
     printf("ERROR: Invalid --width=%u specified\n", _width);

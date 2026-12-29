@@ -13,11 +13,51 @@
 #include <blend2d/core/string.h>
 #include <blend2d/pipeline/pipe_defs_p.h>
 #include <blend2d/raster/analytic_rasterizer_p.h>
+#include <blend2d/raster/edge_builder_p.h>
 
 // RasterEngine - AnalyticRasterizer - Tests
 // =========================================
 
 namespace bl::RasterEngine {
+
+TEST_CASE(rendering_stroke_quad_runs) {
+  // Coordinates are already in fixed-point units. The first 15 quads fit in two runs.
+  constexpr int kExtent = 16 * Pipeline::A8Info::kScale;
+  constexpr int kX = kExtent / 2;
+  BLPath outline;
+  EXPECT_OK(outline.move_to(kX, 64));
+  for (int i = 1; i <= 15; ++i) {
+    EXPECT_OK(outline.quad_to(kX, i * 128, kX, i * 128 + 64));
+  }
+  // The pending quad after the second run crosses the clip.
+  EXPECT_OK(outline.quad_to(kX, kExtent + 128, kX, kExtent + 256));
+
+  constexpr int y[] = {64, 1600, 1984, kExtent};
+  constexpr size_t counts[] = {13, 4, 2};
+  for (uint32_t sign_bit = 0; sign_bit <= 1; ++sign_bit) {
+    ArenaAllocator arena(1024);
+    EdgeList<int> band {};
+    EdgeStorage<int> storage;
+    storage.init_data(&band, 1, 1, 16);
+    EdgeBuilder<int> builder(&arena, &storage, BLBox(0, 0, kExtent, kExtent), 1.0);
+    BLMatrix2D transform(1.0, 0.0, 0.0, sign_bit ? -1.0 : 1.0, 0.0, sign_bit ? kExtent : 0);
+
+    builder.begin();
+    EXPECT_OK(builder.add_stroke_outline(outline.view(), transform, BL_TRANSFORM_TYPE_SCALE));
+    EXPECT_OK(builder.done());
+
+    const EdgeVector<int>* edge = band.first();
+    for (size_t i = 0; i < BL_ARRAY_SIZE(counts); ++i) {
+      EXPECT_TRUE(edge != nullptr);
+      EXPECT_EQ(edge->count(), counts[i]);
+      EXPECT_EQ(edge->sign_bit(), sign_bit);
+      EXPECT_EQ(edge->pts[0].y, sign_bit ? kExtent - y[i + 1] : y[i]);
+      EXPECT_EQ(edge->pts[edge->count() - 1].y, sign_bit ? kExtent - y[i] : y[i + 1]);
+      edge = edge->next;
+    }
+    EXPECT_TRUE(edge == nullptr);
+  }
+}
 
 static bool check_rasterizer_state(const AnalyticState& a, const AnalyticState& b) noexcept {
   int yDltMask = (a._dy >= a._dx) ? 255 : -1;
@@ -99,9 +139,9 @@ TEST_CASE(rendering_analytic_rasterizer_advance_to_y) {
 
         // We don't really care of the cell storage here, can be the same...
         a.init(cell_storage.bit_ptr_top, cell_storage.bit_stride,
-              cell_storage.cell_ptr_top, cell_storage.cell_stride, band_y0, band_height);
+               cell_storage.cell_ptr_top, cell_storage.cell_stride, band_y0, band_height);
         b.init(cell_storage.bit_ptr_top, cell_storage.bit_stride,
-              cell_storage.cell_ptr_top, cell_storage.cell_stride, band_y0, band_height);
+               cell_storage.cell_ptr_top, cell_storage.cell_stride, band_y0, band_height);
 
         bool a_prepared = a.prepare_ref(EdgePoint<int>{x0, y0}, EdgePoint<int>{x1, y1});
         bool b_prepared = b.prepare(EdgePoint<int>{x0, y0}, EdgePoint<int>{x1, y1});
@@ -109,13 +149,13 @@ TEST_CASE(rendering_analytic_rasterizer_advance_to_y) {
         bool prepare_must_match = check_rasterizer_state(a, b);
         EXPECT_TRUE(prepare_must_match)
           .message("Rasterizer preparation failed [TestId=%u]:\n"
-                  "    Line: int x0=%d, y0=%d, x1=%d, y1=%d;\n"
-                  "    A: x0={%d.%d} y0={%d.%d} x1={%d.%d} y1={%d.%d} err={%d|%d} dlt={%d|%d} rem={%d|%d} lift={%d|%d} dx|dy={%d|%d}\n"
-                  "    B: x0={%d.%d} y0={%d.%d} x1={%d.%d} y1={%d.%d} err={%d|%d} dlt={%d|%d} rem={%d|%d} lift={%d|%d} dx|dy={%d|%d}",
-                  i,
-                  x0, y0, x1, y1,
-                  a._ex0, a._fx0, a._ey0, a._fy0, a._ex1, a._fx1, a._ey1, a._fy1, a._xErr, a._yErr, a._xDlt, a._yDlt, a._xRem, a._yRem, a._xLift, a._yLift, a._dx, a._dy,
-                  b._ex0, b._fx0, b._ey0, b._fy0, b._ex1, b._fx1, b._ey1, b._fy1, b._xErr, b._yErr, b._xDlt, b._yDlt, b._xRem, b._yRem, b._xLift, b._yLift, b._dx, b._dy);
+                   "    Line: int x0=%d, y0=%d, x1=%d, y1=%d;\n"
+                   "    A: x0={%d.%d} y0={%d.%d} x1={%d.%d} y1={%d.%d} err={%d|%d} dlt={%d|%d} rem={%d|%d} lift={%d|%d} dx|dy={%d|%d}\n"
+                   "    B: x0={%d.%d} y0={%d.%d} x1={%d.%d} y1={%d.%d} err={%d|%d} dlt={%d|%d} rem={%d|%d} lift={%d|%d} dx|dy={%d|%d}",
+                   i,
+                   x0, y0, x1, y1,
+                   a._ex0, a._fx0, a._ey0, a._fy0, a._ex1, a._fx1, a._ey1, a._fy1, a._xErr, a._yErr, a._xDlt, a._yDlt, a._xRem, a._yRem, a._xLift, a._yLift, a._dx, a._dy,
+                   b._ex0, b._fx0, b._ey0, b._fy0, b._ex1, b._fx1, b._ey1, b._fy1, b._xErr, b._yErr, b._xDlt, b._yDlt, b._xRem, b._yRem, b._xLift, b._yLift, b._dx, b._dy);
 
         EXPECT_TRUE(a_prepared);
         EXPECT_TRUE(b_prepared);
@@ -137,13 +177,13 @@ TEST_CASE(rendering_analytic_rasterizer_advance_to_y) {
 
           EXPECT_TRUE(states_must_match)
             .message("Rasterizer states are different [TestId=%u, Iteration=%u, BandY0=%u, BandY1=%u]:\n"
-                    "    Line: int x0=%d, y0=%d, x1=%d, y1=%d;\n"
-                    "    A: x0={%d.%d} y0={%d.%d} x1={%d.%d} y1={%d.%d} err={%d|%d} dlt={%d|%d} rem={%d|%d} lift={%d|%d} dx|dy={%d|%d}\n"
-                    "    B: x0={%d.%d} y0={%d.%d} x1={%d.%d} y1={%d.%d} err={%d|%d} dlt={%d|%d} rem={%d|%d} lift={%d|%d} dx|dy={%d|%d}",
-                    i, iteration, band_y0, band_y1,
-                    x0, y0, x1, y1,
-                    a._ex0, a._fx0, a._ey0, a._fy0, a._ex1, a._fx1, a._ey1, a._fy1, a._xErr, a._yErr, a._xDlt, a._yDlt, a._xRem, a._yRem, a._xLift, a._yLift, a._dx, a._dy,
-                    b._ex0, b._fx0, b._ey0, b._fy0, b._ex1, b._fx1, b._ey1, b._fy1, b._xErr, b._yErr, b._xDlt, b._yDlt, b._xRem, b._yRem, b._xLift, b._yLift, b._dx, b._dy);
+                     "    Line: int x0=%d, y0=%d, x1=%d, y1=%d;\n"
+                     "    A: x0={%d.%d} y0={%d.%d} x1={%d.%d} y1={%d.%d} err={%d|%d} dlt={%d|%d} rem={%d|%d} lift={%d|%d} dx|dy={%d|%d}\n"
+                     "    B: x0={%d.%d} y0={%d.%d} x1={%d.%d} y1={%d.%d} err={%d|%d} dlt={%d|%d} rem={%d|%d} lift={%d|%d} dx|dy={%d|%d}",
+                     i, iteration, band_y0, band_y1,
+                     x0, y0, x1, y1,
+                     a._ex0, a._fx0, a._ey0, a._fy0, a._ex1, a._fx1, a._ey1, a._fy1, a._xErr, a._yErr, a._xDlt, a._yDlt, a._xRem, a._yRem, a._xLift, a._yLift, a._dx, a._dy,
+                     b._ex0, b._fx0, b._ey0, b._fy0, b._ex1, b._fx1, b._ey1, b._fy1, b._xErr, b._yErr, b._xDlt, b._yDlt, b._xRem, b._yRem, b._xLift, b._yLift, b._dx, b._dy);
 
           band_y0 = band_y1;
           band_y1 += band_height;

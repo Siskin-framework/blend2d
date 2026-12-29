@@ -124,6 +124,10 @@ struct CompareOp {
 //! Insertion sort.
 template<typename T, typename Compare = CompareOp>
 static BL_INLINE void insertion_sort(T* base, size_t size, const Compare& cmp = Compare()) noexcept {
+  if (size < 2u) {
+    return;
+  }
+
   for (T* pm = base + 1; pm < base + size; pm++)
     for (T* pl = pm; pl > base && cmp(pl[-1], pl[0]) > 0; pl--)
       Internal::swap(pl[-1], pl[0]);

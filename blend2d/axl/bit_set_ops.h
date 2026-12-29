@@ -11,7 +11,7 @@
 namespace bl::axl {
 namespace {
 
-//! \addtogroup blend2d_axl
+//! \addtogroup axl
 //! \{
 
 // BitCount <-> WordCount Conversion

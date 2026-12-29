@@ -164,7 +164,6 @@ public:
   BL_INLINE_CONSTEXPR bool maybe_next_cubic_to(BLPoint&, BLPoint&, BLPoint&) const noexcept { return false; }
 
   BL_INLINE_CONSTEXPR void next_conic_to(BLPoint&, BLPoint&, double&) const noexcept {}
-  BL_INLINE_CONSTEXPR bool maybe_next_conic_to(BLPoint&, BLPoint&, double&) const noexcept { return false; }
 };
 
 template<class Transform = EdgeTransformNone>
@@ -265,13 +264,31 @@ public:
     w = _it.weight();
     _it.advance<BL_PATH_CMD_CONIC>();
   }
+};
 
-  BL_INLINE bool maybe_next_conic_to(BLPoint& pt1, BLPoint& pt2, double& w) noexcept {
-    if (!has_command() || !is_conic_to()) {
+class EdgeSourceQuadSpline {
+public:
+  const BLPoint* _ptr;
+  const BLPoint* _end;
+
+  BL_INLINE EdgeSourceQuadSpline(const BLPoint* points, size_t count) noexcept
+    : _ptr(points),
+      _end(points + count * 2) {}
+
+  BL_INLINE bool has_command() const noexcept { return _ptr != _end; }
+  BL_INLINE_CONSTEXPR bool is_quad_to() const noexcept { return true; }
+
+  BL_INLINE void next_quad_to(BLPoint& control, BLPoint& end) noexcept {
+    control = _ptr[0];
+    end = _ptr[1];
+    _ptr += 2;
+  }
+
+  BL_INLINE bool maybe_next_quad_to(BLPoint& control, BLPoint& end) noexcept {
+    if (!has_command()) {
       return false;
     }
-
-    next_conic_to(pt1, pt2, w);
+    next_quad_to(control, end);
     return true;
   }
 };
@@ -302,13 +319,13 @@ public:
   };
 
   BLPoint _stack[kStackSizeTotal];
-  // Per-frame weights for rational (conic) subdivision - one weight per pushed stack frame.
-  double _w_stack[kRecursionLimit];
 };
 
-//! Helper to flatten a monotonic quad curve.
+//! Subdivides a quad curve during flattening.
 class FlattenMonoQuad {
 public:
+  static constexpr uint32_t kDegree = 2;
+
   FlattenMonoData& _flatten_data;
   double _tolerance_sq;
   BLPoint* _stack_ptr;
@@ -330,19 +347,15 @@ public:
     : _flatten_data(flatten_data),
       _tolerance_sq(tolerance_sq) {}
 
-  BL_INLINE void begin(const BLPoint* src, uint32_t sign_bit) noexcept {
+  BL_INLINE void begin(BLPoint p0, BLPoint p1, BLPoint p2) noexcept {
     _stack_ptr = _flatten_data._stack;
+    _p0 = p0;
+    _p1 = p1;
+    _p2 = p2;
+  }
 
-    if (sign_bit == 0) {
-      _p0 = src[0];
-      _p1 = src[1];
-      _p2 = src[2];
-    }
-    else {
-      _p0 = src[2];
-      _p1 = src[1];
-      _p2 = src[0];
-    }
+  BL_INLINE void begin(const BLPoint* src, uint32_t sign_bit) noexcept {
+    begin(src[sign_bit ? 2 : 0], src[1], src[sign_bit ? 0 : 2]);
   }
 
   BL_INLINE const BLPoint& first() const noexcept { return _p0; }
@@ -357,11 +370,15 @@ public:
   // monotonic curve that would never outbound the boundary defined by its start/end points.
   BL_INLINE void bound_left_to_right() noexcept {
     _p1.x = bl_clamp(_p1.x, _p0.x, _p2.x);
-    _p1.y = bl_clamp(_p1.y, _p0.y, _p2.y);
+    bound_y();
   }
 
   BL_INLINE void bound_right_to_left() noexcept {
     _p1.x = bl_clamp(_p1.x, _p2.x, _p0.x);
+    bound_y();
+  }
+
+  BL_INLINE void bound_y() noexcept {
     _p1.y = bl_clamp(_p1.y, _p0.y, _p2.y);
   }
 
@@ -410,9 +427,11 @@ public:
   }
 };
 
-//! Helper to flatten a monotonic cubic curve.
+//! Subdivides a cubic curve during flattening.
 class FlattenMonoCubic {
 public:
+  static constexpr uint32_t kDegree = 3;
+
   FlattenMonoData& _flatten_data;
   double _tolerance_sq;
   BLPoint* _stack_ptr;
@@ -466,15 +485,18 @@ public:
   // monotonic curve that would never outbound the boundary defined by its start/end points.
   BL_INLINE void bound_left_to_right() noexcept {
     _p1.x = bl_clamp(_p1.x, _p0.x, _p3.x);
-    _p1.y = bl_clamp(_p1.y, _p0.y, _p3.y);
     _p2.x = bl_clamp(_p2.x, _p0.x, _p3.x);
-    _p2.y = bl_clamp(_p2.y, _p0.y, _p3.y);
+    bound_y();
   }
 
   BL_INLINE void bound_right_to_left() noexcept {
     _p1.x = bl_clamp(_p1.x, _p3.x, _p0.x);
-    _p1.y = bl_clamp(_p1.y, _p0.y, _p3.y);
     _p2.x = bl_clamp(_p2.x, _p3.x, _p0.x);
+    bound_y();
+  }
+
+  BL_INLINE void bound_y() noexcept {
+    _p1.y = bl_clamp(_p1.y, _p0.y, _p3.y);
     _p2.y = bl_clamp(_p2.y, _p0.y, _p3.y);
   }
 
@@ -529,136 +551,6 @@ public:
     _p3 = _stack_ptr[3];
   }
 };
-
-//! Helper to flatten a monotonic quad curve.
-class FlattenMonoConic {
-public:
-  FlattenMonoData& _flatten_data;
-  double _tolerance_sq;
-  BLPoint* _stack_ptr;
-  double* _w_stack_ptr;
-  BLPoint _p0, _p1, _p2;
-  // Weight of the conic segment currently being flattened.
-  double _w;
-
-  struct SplitStep {
-    BL_INLINE bool is_finite() const noexcept { return Math::is_finite(value); }
-    BL_INLINE const BLPoint& mid_point() const noexcept { return p012; }
-
-    double value;
-    double limit;
-
-    BLPoint p01;
-    BLPoint p12;
-    BLPoint p012;
-    // Weight shared by both halves produced by subdividing this segment at its midpoint.
-    double w;
-  };
-
-  BL_INLINE explicit FlattenMonoConic(FlattenMonoData& flatten_data, double tolerance_sq) noexcept
-    : _flatten_data(flatten_data),
-      _tolerance_sq(tolerance_sq) {}
-
-  // Must be called before `begin()` to set the weight of the conic segment to flatten.
-  BL_INLINE void set_weight(double w) noexcept { _w = w; }
-
-  BL_INLINE void begin(const BLPoint* src, uint32_t sign_bit) noexcept {
-    _stack_ptr = _flatten_data._stack;
-    _w_stack_ptr = _flatten_data._w_stack;
-
-    if (sign_bit == 0) {
-      _p0 = src[0];
-      _p1 = src[1];
-      _p2 = src[2];
-    }
-    else {
-      _p0 = src[2];
-      _p1 = src[1];
-      _p2 = src[0];
-    }
-  }
-
-  BL_INLINE const BLPoint& first() const noexcept { return _p0; }
-  BL_INLINE const BLPoint& last() const noexcept { return _p2; }
-
-  BL_INLINE bool can_pop() const noexcept { return _stack_ptr != _flatten_data._stack; }
-  BL_INLINE bool can_push() const noexcept { return _stack_ptr != _flatten_data._stack + FlattenMonoData::kStackSizeQuad; }
-
-  BL_INLINE bool is_left_to_right() const noexcept { return first().x < last().x; }
-
-  // Caused by floating point inaccuracy, we must bound the control
-  // point as we really need monotonic curve that would never outbound
-  // the boundary defined by its start/end points.
-  BL_INLINE void bound_left_to_right() noexcept {
-    _p1.x = bl_clamp(_p1.x, _p0.x, _p2.x);
-    _p1.y = bl_clamp(_p1.y, _p0.y, _p2.y);
-  }
-
-  BL_INLINE void bound_right_to_left() noexcept {
-    _p1.x = bl_clamp(_p1.x, _p2.x, _p0.x);
-    _p1.y = bl_clamp(_p1.y, _p0.y, _p2.y);
-  }
-
-  BL_INLINE bool is_flat(SplitStep& step) const noexcept {
-    // The conic lies within the convex hull of its control points, so the control-point distance from the
-    // chord is a conservative upper bound on the curve's deviation - this never under-subdivides.
-    BLPoint v1 = _p1 - _p0;
-    BLPoint v2 = _p2 - _p0;
-
-    double d = Geometry::cross(v2, v1);
-    double len_sq = Geometry::magnitude_squared(v2);
-
-    step.value = d * d;
-    step.limit = _tolerance_sq * len_sq;
-
-    return step.value <= step.limit;
-  }
-
-  BL_INLINE void split(SplitStep& step) const noexcept {
-    // Rational de Casteljau subdivision at the midpoint. In projective space the control points are
-    // `(p0, 1)`, `(w*p1, w)`, `(p2, 1)`; subdividing and projecting back yields:
-    //   p01  = (p0 + w*p1) / (1 + w)
-    //   p12  = (w*p1 + p2) / (1 + w)
-    //   p012 = (p01 + p12) / 2
-    // and both halves share the weight `sqrt((1 + w) / 2)`.
-    double k = 1.0 / (1.0 + _w);
-
-    step.p01 = (_p0 + _p1 * _w) * k;
-    step.p12 = (_p1 * _w + _p2) * k;
-    step.p012 = (step.p01 + step.p12) * 0.5;
-    step.w = Math::sqrt((1.0 + _w) * 0.5);
-  }
-
-  BL_INLINE void push(const SplitStep& step) noexcept {
-    // Must be checked before calling `push()`.
-    BL_ASSERT(can_push());
-
-    _stack_ptr[0].reset(step.p012);
-    _stack_ptr[1].reset(step.p12);
-    _stack_ptr[2].reset(_p2);
-    _stack_ptr += 3;
-    *_w_stack_ptr++ = step.w;
-
-    _p1 = step.p01;
-    _p2 = step.p012;
-    _w = step.w;
-  }
-
-  BL_INLINE void discard_and_advance(const SplitStep& step) noexcept {
-    _p0 = step.p012;
-    _p1 = step.p12;
-    _w = step.w;
-  }
-
-  BL_INLINE void pop() noexcept {
-    _stack_ptr -= 3;
-    _p0 = _stack_ptr[0];
-    _p1 = _stack_ptr[1];
-    _p2 = _stack_ptr[2];
-    _w = *--_w_stack_ptr;
-  }
-};
-
 
 //! \}
 
@@ -769,6 +661,77 @@ public:
         _builder.descending_close(_sign_bit);
       }
 
+      return BL_SUCCESS;
+    }
+  };
+
+  //! Appends the chords of unclipped curves in runs that are monotonic in raster Y.
+  //!
+  //! A run with decreasing Y is stored in reverse order, with the opposite winding sign.
+  struct CurveEdgeAppender {
+    EdgeBuilder& builder;
+    int x = 0;
+    int y = 0;
+    int first_y = 0;
+    int direction = 0;
+
+    BL_INLINE void begin(BLPoint p) noexcept {
+      x = Math::trunc_to_int(p.x);
+      y = Math::trunc_to_int(p.y);
+    }
+
+    BL_INLINE void close() noexcept {
+      if (direction > 0) {
+        builder._bbox_i.y0 = bl_min(builder._bbox_i.y0, first_y);
+        builder._bbox_i.y1 = bl_max(builder._bbox_i.y1, y);
+        builder.descending_close();
+      }
+      else if (direction < 0) {
+        builder._bbox_i.y0 = bl_min(builder._bbox_i.y0, y);
+        builder._bbox_i.y1 = bl_max(builder._bbox_i.y1, first_y);
+        builder.ascending_close();
+      }
+      direction = 0;
+    }
+
+    BL_INLINE BLResult add(BLPoint p) noexcept {
+      int nx = Math::trunc_to_int(p.x);
+      int ny = Math::trunc_to_int(p.y);
+
+      if (ny > y) {
+        if (direction != 1) {
+          close();
+          BL_PROPAGATE(builder.descending_open());
+          builder.descending_add_unsafe(x, y);
+          builder.descending_add_unsafe(nx, ny);
+          first_y = y;
+          direction = 1;
+        }
+        else {
+          BL_PROPAGATE(builder.descending_add_checked(nx, ny));
+        }
+      }
+      else if (ny < y) {
+        if (direction != -1) {
+          close();
+          BL_PROPAGATE(builder.ascending_open());
+          builder.ascending_add_unsafe(x, y);
+          builder.ascending_add_unsafe(nx, ny);
+          first_y = y;
+          direction = -1;
+        }
+        else {
+          BL_PROPAGATE(builder.ascending_add_checked(nx, ny));
+        }
+      }
+      else if (nx != x) {
+        // Preserve the X position across horizontal segments. No coverage is
+        // accumulated for the horizontal segment itself.
+        close();
+      }
+
+      x = nx;
+      y = ny;
       return BL_SUCCESS;
     }
   };
@@ -890,14 +853,14 @@ public:
     return add_from_source(source, true);
   }
 
-  BL_NOINLINE BLResult _add_path_scale(BLPathView view, bool closed, const BLMatrix2D& transform) noexcept {
+  BL_NOINLINE BLResult _add_path_scale(BLPathView view, bool closed, const BLMatrix2D& transform, bool batch_quads = false) noexcept {
     EdgeSourcePathScale source(EdgeTransformScale(transform), view);
-    return add_from_source(source, closed);
+    return add_from_source(source, closed, batch_quads);
   }
 
-  BL_NOINLINE BLResult _add_path_affine(BLPathView view, bool closed, const BLMatrix2D& transform) noexcept {
+  BL_NOINLINE BLResult _add_path_affine(BLPathView view, bool closed, const BLMatrix2D& transform, bool batch_quads = false) noexcept {
     EdgeSourcePathAffine source(EdgeTransformAffine(transform), view);
-    return add_from_source(source, closed);
+    return add_from_source(source, closed, batch_quads);
   }
 
   template<class PointType>
@@ -915,8 +878,15 @@ public:
       return _add_path_affine(view, closed, transform);
   }
 
+  BL_INLINE BLResult add_stroke_outline(const BLPathView& view, const BLMatrix2D& transform, BLTransformType transform_type) noexcept {
+    if (transform_type <= BL_TRANSFORM_TYPE_SCALE)
+      return _add_path_scale(view, false, transform, true);
+    else
+      return _add_path_affine(view, false, transform, true);
+  }
+
   template<class Source>
-  BL_INLINE BLResult add_from_source(Source& source, bool auto_close) noexcept {
+  BL_INLINE BLResult add_from_source(Source& source, bool auto_close, bool batch_quads = false) noexcept {
     State state;
     while (source.begin(state.a)) {
       BLPoint start(state.a);
@@ -936,7 +906,7 @@ LineTo:
             }
           }
           else if (source.is_quad_to()) {
-            BL_PROPAGATE(quad_to(source, state));
+            BL_PROPAGATE(quad_to(source, state, batch_quads));
           }
           else if (source.is_cubic_to()) {
             BL_PROPAGATE(cubic_to(source, state));
@@ -1070,6 +1040,7 @@ DescendingLineLoopA:
                 b_flags = bl_clip_calc_xy_flags(a, _clip_box_d);
                 if (b_flags) {
                   descending_close();
+                  _bbox_i.y1 = bl_max(_bbox_i.y1, fy1);
                   Internal::swap(a, b);
                   goto BeforeClipEndPoint;
                 }
@@ -1137,6 +1108,7 @@ AscendingLineLoopA:
                 b_flags = bl_clip_calc_xy_flags(a, _clip_box_d);
                 if (b_flags) {
                   ascending_close();
+                  _bbox_i.y0 = bl_min(_bbox_i.y0, fy1);
                   Internal::swap(a, b);
                   goto BeforeClipEndPoint;
                 }
@@ -1204,6 +1176,9 @@ AscendingLineLoopB:
 BeforeClipEndPoint:
         p = a;
         d = b - a;
+        if (BL_UNLIKELY(!Math::is_finite(d))) {
+          return bl_make_error(BL_ERROR_INVALID_GEOMETRY);
+        }
       }
       else {
         // Line - Partially or Completely Clipped
@@ -1341,8 +1316,12 @@ RestartClipLoop:
         // Line - Clip Start Point
         // -----------------------
 
-        // The start point of the line requires clipping.
+        // A non-finite delta can produce an invalid intersection and leave unmatched border edges.
         d = b - a;
+        if (BL_UNLIKELY(!Math::is_finite(d))) {
+          return bl_make_error(BL_ERROR_INVALID_GEOMETRY);
+        }
+
         p.x = _clip_box_d.x1;
         p.y = _clip_box_d.y1;
 
@@ -1457,8 +1436,9 @@ RestartClipLoop:
 
           case kClipFlagX1Y0:
             q.y = a.y + (q.x - a.x) * d.y / d.x;
-            if (q.y >= _clip_box_d.y0)
+            if (q.y >= _clip_box_d.y0) {
               break;
+            }
             [[fallthrough]];
 
           case kClipFlagY0:
@@ -1472,8 +1452,9 @@ RestartClipLoop:
 
           case kClipFlagX1Y1:
             q.y = a.y + (q.x - a.x) * d.y / d.x;
-            if (q.y <= _clip_box_d.y1)
+            if (q.y <= _clip_box_d.y1) {
               break;
+            }
             [[fallthrough]];
 
           case kClipFlagY1:
@@ -1523,8 +1504,68 @@ RestartClipLoop:
   //   'p1' - Quad control point.
   //   'p2' - Quad end point.
 
+  static BL_INLINE bool is_quad_xy_monotone(const BLPoint& start, const BLPoint& control, const BLPoint& end) noexcept {
+    BLPoint lo = bl_min(start, end);
+    BLPoint hi = bl_max(start, end);
+    return axl::bool_and(control.x >= lo.x, control.x <= hi.x, control.y >= lo.y, control.y <= hi.y);
+  }
+
+  static BL_INLINE bool is_quad_y_monotone(const BLPoint& start, const BLPoint& control, const BLPoint& end) noexcept {
+    const bool ascending = axl::bool_and(start.y <= control.y, control.y <= end.y);
+    const bool descending = axl::bool_and(start.y >= control.y, control.y >= end.y);
+    return ascending != descending;
+  }
+
+  static BL_INLINE bool is_quad_y_monotone(const BLPoint& start, const BLPoint& control, const BLPoint& end, uint32_t sign_bit) noexcept {
+    return sign_bit ? axl::bool_and(start.y > end.y, start.y >= control.y, control.y >= end.y)
+                    : axl::bool_and(start.y < end.y, start.y <= control.y, control.y <= end.y);
+  }
+
   template<class Source>
-  BL_INLINE_IF_NOT_DEBUG BLResult quad_to(Source& source, State& state) noexcept {
+  BL_INLINE BLResult append_stroke_quad_run(
+    Source& source, State& state, BLPoint& p1, BLPoint& p2, bool& has_next) noexcept {
+    const uint32_t sign_bit = state.a.y > p2.y;
+
+    // Keep the run bounded so either winding direction can be emitted in increasing Y order.
+    constexpr size_t kMaxQuadRun = 12;
+    BLPoint run[2 * kMaxQuadRun + 1];
+    run[0] = state.a;
+
+    size_t count = 0;
+    do {
+      run[count * 2 + 1] = p1;
+      run[count * 2 + 2] = p2;
+      ++count;
+      has_next = source.maybe_next_quad_to(p1, p2);
+    } while (has_next && count < kMaxQuadRun &&
+             is_quad_y_monotone(run[count * 2], p1, p2, sign_bit) &&
+             !(bl_clip_calc_xy_flags(p1, _clip_box_d) | bl_clip_calc_xy_flags(p2, _clip_box_d)));
+
+    // Run coordinates are already inside the clip and the controls are bracketed in Y.
+    return append_mono_quad_spline<false>(state, run, count);
+  }
+
+  BL_NOINLINE BLResult flatten_quad_after_y_split(State& state, BLPoint* spline) noexcept {
+    BLPoint* spline_end = Geometry::quad_split_with_options<Geometry::QuadSplitOptions::kExtremaY>(Geometry::quad_ref(spline), spline);
+    if (spline_end == spline) {
+      spline_end += 2;
+    }
+
+    Appender appender(*this);
+    // Keep the coverage of extrema-split quads close to the adaptive flattener.
+    constexpr double kToleranceScale = 0.975;
+    FlattenMonoQuad curve(state.flatten_data, _flatten_tolerance_sq * Math::square(kToleranceScale));
+    for (BLPoint* segment = spline; segment != spline_end; segment += 2) {
+      BL_PROPAGATE(flatten_uniform_safe_mono_quad(curve, appender, segment, segment[0].y > segment[2].y));
+    }
+
+    // Restore the original endpoint for quad_to() to start the next segment.
+    spline[2] = spline_end[0];
+    return BL_SUCCESS;
+  }
+
+  template<class Source>
+  BL_INLINE_IF_NOT_DEBUG BLResult quad_to(Source& source, State& state, bool batch_quads = false) noexcept {
     // 2 extrema and 1 terminating `1.0` value.
     constexpr uint32_t kMaxTCount = 2 + 1;
 
@@ -1536,9 +1577,45 @@ RestartClipLoop:
     uint32_t& p0_flags = state.a_flags;
     source.next_quad_to(p1, p2);
 
+    CurveEdgeAppender flat_appender{*this};
     for (;;) {
       uint32_t p1_flags = bl_clip_calc_xy_flags(p1, _clip_box_d);
       uint32_t p2_flags = bl_clip_calc_xy_flags(p2, _clip_box_d);
+      uint32_t any_flags = p0_flags | p1_flags | p2_flags;
+
+      if (!batch_quads && !any_flags) {
+        spline[0] = p0;
+        FlattenMonoQuad curve(state.flatten_data, _flatten_tolerance_sq);
+        if (is_quad_xy_monotone(p0, p1, p2)) {
+          // Use the same tolerance as the conic-to-quad spline fast path.
+          flat_appender.close();
+          Appender appender(*this);
+          BL_PROPAGATE(flatten_safe_mono_curve(curve, appender, spline, p0.y > p2.y));
+        }
+        else {
+          // Keep the tighter adaptive tolerance for short curves whose endpoints are close
+          // relative to their control polygon. Split other bends at the Y extremum, if any.
+          constexpr double kControlLengthSqThreshold = 32.0 * Math::square(double(Pipeline::A8Info::kScale));
+          double control_length_sq = Geometry::magnitude_squared(p1 - p0) + Geometry::magnitude_squared(p2 - p1);
+          const bool short_curve = control_length_sq < kControlLengthSqThreshold;
+          if (short_curve && Geometry::magnitude_squared(p2 - p0) * 4.0 < control_length_sq) {
+            BL_PROPAGATE(flatten_then_order(curve, flat_appender, spline));
+          }
+          else {
+            flat_appender.close();
+            BL_PROPAGATE(flatten_quad_after_y_split(state, spline));
+          }
+        }
+
+        p0 = p2;
+        if (!source.maybe_next_quad_to(p1, p2)) {
+          flat_appender.close();
+          return BL_SUCCESS;
+        }
+        continue;
+      }
+
+      flat_appender.close();
       uint32_t common_flags = p0_flags & p1_flags & p2_flags;
 
       // Fast reject.
@@ -1622,10 +1699,22 @@ RestartClipLoop:
         continue;
       }
 
-      spline[0] = p0;
+      if (batch_quads && !any_flags && is_quad_y_monotone(p0, p1, p2)) {
+        bool has_next;
+        BL_PROPAGATE(append_stroke_quad_run(source, state, p1, p2, has_next));
+        if (!has_next) {
+          return BL_SUCCESS;
+        }
+        continue;
+      }
 
+      spline[0] = p0;
       BLPoint* spline_ptr = spline;
-      BLPoint* spline_end = Geometry::quad_split_with_options<Geometry::QuadSplitOptions::kExtremaXY>(Geometry::quad_ref(spline), spline_ptr);
+
+      // Only clipping needs monotonic X. The rasterizer consumes edges in increasing Y order.
+      BLPoint* spline_end = any_flags
+        ? Geometry::quad_split_with_options<Geometry::QuadSplitOptions::kExtremaXY>(Geometry::quad_ref(spline), spline_ptr)
+        : Geometry::quad_split_with_options<Geometry::QuadSplitOptions::kExtremaY>(Geometry::quad_ref(spline), spline_ptr);
 
       if (spline_end == spline_ptr)
         spline_end = spline_ptr + 2;
@@ -1633,7 +1722,6 @@ RestartClipLoop:
       Appender appender(*this);
       FlattenMonoQuad mono_curve(state.flatten_data, _flatten_tolerance_sq);
 
-      uint32_t any_flags = p0_flags | p1_flags | p2_flags;
       if (any_flags) {
         // One or more quad may need clipping.
         do {
@@ -1690,10 +1778,33 @@ RestartClipLoop:
     uint32_t& p0_flags = state.a_flags;
     source.next_cubic_to(p1, p2, p3);
 
+    CurveEdgeAppender flat_appender{*this};
     for (;;) {
       uint32_t p1_flags = bl_clip_calc_xy_flags(p1, _clip_box_d);
       uint32_t p2_flags = bl_clip_calc_xy_flags(p2, _clip_box_d);
       uint32_t p3_flags = bl_clip_calc_xy_flags(p3, _clip_box_d);
+
+      if (!(p0_flags | p1_flags | p2_flags | p3_flags)) {
+        spline[0] = p0;
+        FlattenMonoCubic curve(state.flatten_data, _flatten_tolerance_sq);
+        if (Geometry::cubic_is_axis_aligned_corner(Geometry::cubic_ref(spline))) {
+          flat_appender.close();
+          Appender appender(*this);
+          BL_PROPAGATE(flatten_safe_mono_curve(curve, appender, spline, p0.y > p3.y));
+        }
+        else {
+          BL_PROPAGATE(flatten_then_order(curve, flat_appender, spline));
+        }
+
+        p0 = p3;
+        if (!source.maybe_next_cubic_to(p1, p2, p3)) {
+          flat_appender.close();
+          return BL_SUCCESS;
+        }
+        continue;
+      }
+
+      flat_appender.close();
       uint32_t common_flags = p0_flags & p1_flags & p2_flags & p3_flags;
 
       // Fast reject.
@@ -1788,30 +1899,13 @@ RestartClipLoop:
       Appender appender(*this);
       FlattenMonoCubic mono_curve(state.flatten_data, _flatten_tolerance_sq);
 
-      uint32_t any_flags = p0_flags | p1_flags | p2_flags | p3_flags;
-      if (any_flags) {
-        // One or more cubic may need clipping.
-        do {
-          uint32_t sign_bit = spline_ptr[0].y > spline_ptr[3].y;
-          BL_PROPAGATE(
-            flatten_unsafe_mono_curve<FlattenMonoCubic>(mono_curve, appender, spline_ptr, sign_bit)
-          );
-        } while ((spline_ptr += 3) != spline_end);
+      do {
+        uint32_t sign_bit = spline_ptr[0].y > spline_ptr[3].y;
+        BL_PROPAGATE(flatten_unsafe_mono_curve(mono_curve, appender, spline_ptr, sign_bit));
+      } while ((spline_ptr += 3) != spline_end);
 
-        p0 = spline_end[0];
-        p0_flags = p3_flags;
-      }
-      else {
-        // No clipping - optimized fast-path.
-        do {
-          uint32_t sign_bit = spline_ptr[0].y > spline_ptr[3].y;
-          BL_PROPAGATE(
-            flatten_safe_mono_curve<FlattenMonoCubic>(mono_curve, appender, spline_ptr, sign_bit)
-          );
-        } while ((spline_ptr += 3) != spline_end);
-
-        p0 = spline_end[0];
-      }
+      p0 = spline_end[0];
+      p0_flags = p3_flags;
 
       if (!source.maybe_next_cubic_to(p1, p2, p3)) {
         return BL_SUCCESS;
@@ -1824,160 +1918,147 @@ RestartClipLoop:
   //! \name Low-Level API - Conic To
   //! \{
 
-  // Terminology:
-  //
-  //   'p0' - Conic start point.
-  //   'p1' - Conic control point.
-  //   'p2' - Conic end point.
-
   template<class Source>
   BL_INLINE_IF_NOT_DEBUG BLResult conic_to(Source& source, State& state) noexcept {
-    // 2 extrema and 1 terminating `1.0` value.
-    constexpr uint32_t kMaxTCount = 2 + 1;
+    BLPoint points[3] = {state.a};
+    double weight;
+    source.next_conic_to(points[1], points[2], weight);
 
-    BLPoint spline[kMaxTCount * 2 + 1];
-    // Per-segment weights, one for each conic produced by splitting the input conic at its extrema.
-    double spline_w[kMaxTCount];
-    BLPoint& p0 = state.a;
-    BLPoint& p1 = spline[1];
-    BLPoint& p2 = spline[2];
-    double w;
+    // Outside a common clip plane only the start and end contribute to clipping and winding.
+    uint32_t end_flags = bl_clip_calc_xy_flags(points[2], _clip_box_d);
+    uint32_t common_flags = state.a_flags & end_flags;
+    if (weight == 0.0 || (common_flags && (common_flags & bl_clip_calc_xy_flags(points[1], _clip_box_d)))) {
+      EdgeSourcePoly<BLPoint> lines(EdgeTransformNone{}, points + 3, 0);
+      return line_to(lines, state, points[2]);
+    }
 
-    uint32_t& p0_flags = state.a_flags;
-    source.next_conic_to(p1, p2, w);
+    BLPoint quad_vertices[Geometry::kMaxConicQuadCount * 2 + 1];
+    size_t quad_count = 0;
+    if (weight > 0.0 && Math::is_finite(weight)) {
+      // Vertices are in device fixed-point units. Simplify to lines within one subpixel.
+      double line_tolerance_sq = bl_min(_flatten_tolerance_sq, 1.0);
+      quad_count = Geometry::conic_to_quad_spline(
+        Geometry::conic_ref(points, weight), _flatten_tolerance_sq, line_tolerance_sq, quad_vertices + 1);
+    }
 
-    for (;;) {
-      uint32_t p1_flags = bl_clip_calc_xy_flags(p1, _clip_box_d);
-      uint32_t p2_flags = bl_clip_calc_xy_flags(p2, _clip_box_d);
-      uint32_t common_flags = p0_flags & p1_flags & p2_flags;
+    if (quad_count == 0) {
+      EdgeSourcePoly<BLPoint> lines(EdgeTransformNone{}, points + 2, 1);
+      return line_to(lines, state, points[1]);
+    }
 
-      // Fast reject.
-      if (common_flags) {
-        uint32_t end = 0;
+    if ((state.a_flags | end_flags) == 0) {
+      double x0 = bl_min(points[0].x, points[2].x);
+      double x1 = bl_max(points[0].x, points[2].x);
+      double y_min = bl_min(points[0].y, points[2].y);
+      double y_max = bl_max(points[0].y, points[2].y);
 
-        if (common_flags & kClipFlagY0) {
-          // CLIPPED OUT: Above top (fast).
-          for (;;) {
-            p0 = p2;
-            end = !source.has_command() || !source.is_conic_to();
-            if (end) {
-              break;
-            }
-
-            source.next_conic_to(p1, p2, w);
-            if (!((p1.y <= _clip_box_d.y0) & (p2.y <= _clip_box_d.y0))) {
-              break;
-            }
-          }
-        }
-        else if (common_flags & kClipFlagY1) {
-          // CLIPPED OUT: Below bottom (fast).
-          for (;;) {
-            p0 = p2;
-            end = !source.has_command() || !source.is_conic_to();
-            if (end) {
-              break;
-            }
-
-            source.next_conic_to(p1, p2, w);
-            if (!((p1.y >= _clip_box_d.y1) & (p2.y >= _clip_box_d.y1))) {
-              break;
-            }
-          }
-        }
-        else {
-          // CLIPPED OUT: Before left or after right (border-line required).
-          double y0 = bl_clamp(p0.y, _clip_box_d.y0, _clip_box_d.y1);
-
-          if (common_flags & kClipFlagX0) {
-            for (;;) {
-              p0 = p2;
-              end = !source.has_command() || !source.is_conic_to();
-              if (end) {
-                break;
-              }
-
-              source.next_conic_to(p1, p2, w);
-              if (!((p1.x <= _clip_box_d.x0) & (p2.x <= _clip_box_d.x0))) {
-                break;
-              }
-            }
-
-            double y1 = bl_clamp(p0.y, _clip_box_d.y0, _clip_box_d.y1);
-            BL_PROPAGATE(accumulate_left_border(y0, y1));
-          }
-          else {
-            for (;;) {
-              p0 = p2;
-              end = !source.has_command() || !source.is_conic_to();
-              if (end) {
-                break;
-              }
-
-              source.next_conic_to(p1, p2, w);
-              if (!((p1.x >= _clip_box_d.x1) & (p2.x >= _clip_box_d.x1))) {
-                break;
-              }
-            }
-
-            double y1 = bl_clamp(p0.y, _clip_box_d.y0, _clip_box_d.y1);
-            BL_PROPAGATE(accumulate_right_border(y0, y1));
-          }
-        }
-
-        p0_flags = bl_clip_calc_xy_flags(p0, _clip_box_d);
-        if (end) {
-          return BL_SUCCESS;
-        }
-        continue;
+      // A positive-weight conic with its control inside the endpoint box yields monotonic quads.
+      // When the box is inside the clip, append the whole spline to one raster edge in increasing Y order.
+      if (axl::bool_and(points[1].x >= x0, points[1].x <= x1, points[1].y >= y_min, points[1].y <= y_max)) {
+        quad_vertices[0] = points[0];
+        return append_mono_quad_spline(state, quad_vertices, quad_count, x0, x1);
       }
 
-      spline[0] = p0;
-      // Weight used by the fast-path (no extrema - a single segment that keeps the original weight).
-      spline_w[0] = w;
-
-      BLPoint* spline_ptr = spline;
-      double* spline_w_ptr = spline_w;
-      BLPoint* spline_end = Geometry::split_conic_to_spline<Geometry::ConicSplitOptions::kExtremaXY>(spline, w, spline_ptr, spline_w_ptr);
-
-      if (spline_end == spline_ptr) {
-        spline_end = spline_ptr + 2;
-      }
-
-      Appender appender(*this);
-      FlattenMonoConic mono_curve(state.flatten_data, _flatten_tolerance_sq);
-
-      uint32_t any_flags = p0_flags | p1_flags | p2_flags;
-      if (any_flags) {
-        // One or more conic may need clipping.
-        do {
-          uint32_t sign_bit = spline_ptr[0].y > spline_ptr[2].y;
-          mono_curve.set_weight(*spline_w_ptr++);
-          BL_PROPAGATE(
-            flatten_unsafe_mono_curve<FlattenMonoConic>(mono_curve, appender, spline_ptr, sign_bit)
-          );
-        } while ((spline_ptr += 2) != spline_end);
-
-        p0 = spline_end[0];
-        p0_flags = p2_flags;
-      }
-      else {
-        // No clipping - optimized fast-path.
-        do {
-          uint32_t sign_bit = spline_ptr[0].y > spline_ptr[2].y;
-          mono_curve.set_weight(*spline_w_ptr++);
-          BL_PROPAGATE(
-            flatten_safe_mono_curve<FlattenMonoConic>(mono_curve, appender, spline_ptr, sign_bit)
-          );
-        } while ((spline_ptr += 2) != spline_end);
-
-        p0 = spline_end[0];
-      }
-
-      if (!source.maybe_next_conic_to(p1, p2, w)) {
-        return BL_SUCCESS;
+      if (!bl_clip_calc_xy_flags(points[1], _clip_box_d)) {
+        quad_vertices[0] = points[0];
+        return append_unclipped_quad_spline(state, quad_vertices, quad_count);
       }
     }
+
+    uint8_t commands[Geometry::kMaxConicQuadCount];
+    memset(commands, BL_PATH_CMD_QUAD, quad_count);
+    BLPathView view{quad_vertices + 1, commands + quad_count, quad_count * 2, quad_count};
+    EdgeSourcePath<> quads(EdgeTransformNone{}, view);
+    return quad_to(quads, state);
+  }
+
+  template<bool kClampPoints = true>
+  BL_INLINE BLResult append_mono_quad_spline(State& state, const BLPoint* quad_vertices, size_t quad_count, double x0 = 0.0, double x1 = 0.0) noexcept {
+    const BLPoint& start = quad_vertices[0];
+    const BLPoint& end_point = quad_vertices[quad_count * 2];
+    uint32_t sign_bit = start.y > end_point.y;
+    const BLPoint& first = sign_bit ? end_point : start;
+    const BLPoint& last = sign_bit ? start : end_point;
+    int y0 = Math::trunc_to_int(first.y);
+    int y1 = Math::trunc_to_int(last.y);
+    if (y0 == y1) {
+      state.a = end_point;
+      return BL_SUCCESS;
+    }
+
+    Appender appender(*this, sign_bit);
+    BL_PROPAGATE(appender.open_at(first.x, first.y));
+
+    FlattenMonoQuad mono_curve(state.flatten_data, _flatten_tolerance_sq);
+    const BLPoint* quad = quad_vertices + (sign_bit ? quad_count * 2 - 2 : 0);
+    intptr_t step = sign_bit ? -2 : 2;
+    size_t end_index = sign_bit ? 0u : 2u;
+    BLPoint previous = first;
+    BLPoint upper(x1, last.y);
+    for (;;) {
+      BLPoint end = quad[end_index];
+      if constexpr (kClampPoints) {
+        // Keep shared endpoints inside the box and in Y order despite rounding in conic subdivision.
+        end = bl_clamp(end, BLPoint(x0, previous.y), upper);
+      }
+      mono_curve.begin(previous, quad[1], end);
+      if constexpr (kClampPoints) {
+        if (mono_curve.is_left_to_right())
+          mono_curve.bound_left_to_right();
+        else
+          mono_curve.bound_right_to_left();
+      }
+      BL_PROPAGATE(append_safe_mono_curve(mono_curve, appender));
+      previous = end;
+      if (--quad_count == 0) {
+        break;
+      }
+      quad += step;
+    }
+
+    // The appender can split the edge across arena blocks. Bound the full spline and link the last
+    // block only if it has vertical coverage.
+    _bbox_i.y0 = bl_min(_bbox_i.y0, y0);
+    _bbox_i.y1 = bl_max(_bbox_i.y1, y1);
+    if (descending_first()->y < y1) {
+      descending_close(sign_bit);
+    }
+
+    state.a = end_point;
+    return BL_SUCCESS;
+  }
+
+  BL_NOINLINE BLResult append_unclipped_quad_spline(State& state, const BLPoint* points, size_t count) noexcept {
+    while (count != 0) {
+      // Group consecutive quads whose controls and endpoints follow the same direction in both axes.
+      BLPoint direction(points[0].x <= points[2].x ? 1.0 : -1.0,
+                        points[0].y <= points[2].y ? 1.0 : -1.0);
+      BLPoint previous = points[0] * direction;
+      size_t run = 0;
+      for (; run < count; run++) {
+        BLPoint control = points[run * 2 + 1] * direction;
+        BLPoint end = points[run * 2 + 2] * direction;
+        if (!axl::bool_and(previous.x <= control.x, control.x <= end.x,
+                           previous.y <= control.y, control.y <= end.y)) {
+          break;
+        }
+        previous = end;
+      }
+
+      const BLPoint& end = points[run * 2];
+      if (run != 0 && (state.a_flags | bl_clip_calc_xy_flags(end, _clip_box_d)) == 0) {
+        BL_PROPAGATE(append_mono_quad_spline(state, points, run, bl_min(points[0].x, end.x), bl_max(points[0].x, end.x)));
+      }
+      else {
+        // A quad can still have an interior extremum or need clipping after rounding.
+        run = 1;
+        EdgeSourceQuadSpline quad(points + 1, 1);
+        BL_PROPAGATE(quad_to(quad, state));
+      }
+      points += run * 2;
+      count -= run;
+    }
+    return BL_SUCCESS;
   }
 
   //! \}
@@ -1985,17 +2066,153 @@ RestartClipLoop:
   //! \name Curve Helpers
   //! \{
 
+  static BL_INLINE bool control_is_near_segment(BLPoint control, BLPoint start, BLPoint end, BLPoint chord,
+                                                double chord_length_sq, double tolerance_sq) noexcept {
+    BLPoint v = control - start;
+    double projection = Geometry::dot(v, chord);
+
+    // Measure against the finite segment so a reversal beyond either endpoint
+    // or a loop whose endpoints coincide still triggers subdivision.
+    if (projection <= 0.0) {
+      return Geometry::magnitude_squared(v) <= tolerance_sq;
+    }
+    if (projection >= chord_length_sq) {
+      return Geometry::magnitude_squared(control - end) <= tolerance_sq;
+    }
+
+    return Math::square(Geometry::cross(chord, v)) <= tolerance_sq * chord_length_sq;
+  }
+
+  template<typename CurveT>
+  static BL_INLINE bool curve_is_near_chord(const CurveT& curve, double tolerance_sq) noexcept {
+    BLPoint start = curve.first();
+    BLPoint end = curve.last();
+    BLPoint chord = end - start;
+    double length_sq = Geometry::magnitude_squared(chord);
+
+    if constexpr (CurveT::kDegree == 3) {
+      if (!control_is_near_segment(curve._p2, start, end, chord, length_sq, tolerance_sq)) {
+        return false;
+      }
+    }
+
+    return control_is_near_segment(curve._p1, start, end, chord, length_sq, tolerance_sq);
+  }
+
+  static BL_INLINE uint32_t uniform_quad_count(BLPoint second_difference, double tolerance_sq) noexcept {
+    // The error over N equal parameter intervals is bounded by |second_difference| / (4 * N^2).
+    // Compare the squared values for small counts to avoid taking fourth roots.
+    const double limit = 16.0 * tolerance_sq;
+    const double curvature_sq = Geometry::magnitude_squared(second_difference);
+    if (curvature_sq <= limit)
+      return 1;
+    if (curvature_sq <= limit * 16.0)
+      return 2;
+    if (curvature_sq <= limit * 81.0)
+      return 3;
+    if (curvature_sq <= limit * 256.0)
+      return 4;
+
+    const double n = Math::sqrt(Math::sqrt(curvature_sq / limit));
+    constexpr double kMaxUniformCount = 65536.0;
+    if (!(n <= kMaxUniformCount))
+      return 0;
+    return uint32_t(Math::ceil(n));
+  }
+
+  static BL_INLINE BLResult append_uniform_quad(Appender& appender, BLPoint from, BLPoint to,
+                                               BLPoint first_leg, BLPoint second_difference, uint32_t count) noexcept {
+    if (count > 1) {
+      double step_t = 1.0 / double(count);
+      BLPoint step_second = second_difference * (step_t * step_t);
+      BLPoint step = first_leg * (2.0 * step_t) + step_second;
+      BLPoint delta = step_second * 2.0;
+      BLPoint position = from;
+      for (uint32_t i = 1; i < count; i++) {
+        position += step;
+        // Keep the points in Y order if accumulated rounding moves them past the endpoint.
+        BL_PROPAGATE(appender.add_line(position.x, bl_min(position.y, to.y)));
+        step += delta;
+      }
+    }
+    return appender.add_line(to.x, to.y);
+  }
+
+  BL_NOINLINE BLResult flatten_uniform_safe_mono_quad(FlattenMonoQuad& curve, Appender& appender,
+                                                      const BLPoint* points, uint32_t sign_bit) noexcept {
+    curve.begin(points, sign_bit);
+    curve.bound_y();
+    const BLPoint first = curve.first();
+    const BLPoint last = curve.last();
+    const BLPoint control = curve._p1;
+    const BLPoint chord = last - first;
+    const double chord_sq = Geometry::magnitude_squared(chord);
+    // A quad's deviation is bounded by half its control point's distance to the finite chord.
+    const double budget_sq = curve._tolerance_sq * 0.25;
+    BLPoint first_leg = control - first;
+    BLPoint second_difference = (last - control) - first_leg;
+    uint32_t count = 1;
+    if (!control_is_near_segment(control, first, last, chord, chord_sq, curve._tolerance_sq)) {
+      count = uniform_quad_count(second_difference, budget_sq);
+    }
+    appender.set_sign_bit(sign_bit);
+    BL_PROPAGATE(appender.open_at(first.x, first.y));
+    if (count == 0) {
+      BL_PROPAGATE(append_safe_mono_curve(curve, appender));
+    }
+    else {
+      BL_PROPAGATE(append_uniform_quad(appender, first, last, first_leg, second_difference, count));
+    }
+    return appender.close();
+  }
+
+  template<typename CurveT>
+  BL_INLINE BLResult flatten_then_order(CurveT& curve, CurveEdgeAppender& appender, const BLPoint* points) noexcept {
+    curve.begin(points, 0);
+    appender.begin(curve.first());
+    // Tighten the tolerance for short chords to retain small features without splitting
+    // at extrema. The higher cubic cap only affects chords longer than 4 pixels.
+    constexpr double kMinScaleSq = 1.0 / (16.0 * 16.0);
+    constexpr double kMaxScaleSq = CurveT::kDegree == 3 ? 0.9375 * 0.9375 : 1.0 / (2.0 * 2.0);
+    constexpr double kChordScale = 8.0 * double(Pipeline::A8Info::kScale);
+
+    double chord_sq = Geometry::magnitude_squared(curve.last() - curve.first());
+    if constexpr (CurveT::kDegree == 2) {
+      // The forward and backward portions of a filled retrace cancel exactly.
+      if (chord_sq == 0.0)
+        return BL_SUCCESS;
+    }
+
+    double scale_sq = bl_clamp(chord_sq / (kChordScale * kChordScale), kMinScaleSq, kMaxScaleSq);
+    double tolerance_sq = _flatten_tolerance_sq * scale_sq;
+
+    for (;;) {
+      if (!curve_is_near_chord(curve, tolerance_sq) && curve.can_push()) {
+        typename CurveT::SplitStep step;
+        curve.split(step);
+        curve.push(step);
+        continue;
+      }
+
+      BL_PROPAGATE(appender.add(curve.last()));
+      if (!curve.can_pop())
+        return BL_SUCCESS;
+      curve.pop();
+    }
+  }
+
   template<typename MonoCurveT>
   BL_INLINE BLResult flatten_safe_mono_curve(MonoCurveT& mono_curve, Appender& appender, const BLPoint* src, uint32_t sign_bit) noexcept {
     mono_curve.begin(src, sign_bit);
+    mono_curve.bound_y();
     appender.set_sign_bit(sign_bit);
-
-    if (mono_curve.is_left_to_right())
-      mono_curve.bound_left_to_right();
-    else
-      mono_curve.bound_right_to_left();
-
     BL_PROPAGATE(appender.open_at(mono_curve.first().x, mono_curve.first().y));
+    BL_PROPAGATE(append_safe_mono_curve(mono_curve, appender));
+    return appender.close();
+  }
+
+  template<typename MonoCurveT>
+  BL_INLINE BLResult append_safe_mono_curve(MonoCurveT& mono_curve, Appender& appender) noexcept {
     for (;;) {
       typename MonoCurveT::SplitStep step;
       if (!mono_curve.is_flat(step)) {
@@ -2018,7 +2235,6 @@ RestartClipLoop:
       mono_curve.pop();
     }
 
-    appender.close();
     return BL_SUCCESS;
   }
 
@@ -2030,19 +2246,28 @@ RestartClipLoop:
   // handles all cases and accumulates border lines when necessary.
   template<typename MonoCurveT>
   BL_INLINE BLResult flatten_unsafe_mono_curve(MonoCurveT& mono_curve, Appender& appender, const BLPoint* src, uint32_t sign_bit) noexcept {
+    // The delta must be enough to represent our fixed point.
+    constexpr double kDeltaLimit = 0.00390625;
+
     mono_curve.begin(src, sign_bit);
     appender.set_sign_bit(sign_bit);
 
     double y_start = mono_curve.first().y;
     double y_end = bl_min(mono_curve.last().y, _clip_box_d.y1);
 
-    if ((y_start >= y_end) | (y_end <= _clip_box_d.y0)) {
-      return BL_SUCCESS;
+    // The flatness test squares a cross product. Bound both endpoint deltas so
+    // the products and their square stay finite after the controls are bounded.
+    constexpr double kMaxFlatnessDelta = 0x1p255;
+    double y_delta = std::fabs(mono_curve.last().y - y_start);
+    double x_delta = std::fabs(mono_curve.last().x - mono_curve.first().x);
+
+    if (BL_UNLIKELY(!axl::bool_and(y_delta <= kMaxFlatnessDelta, x_delta <= kMaxFlatnessDelta))) {
+      return bl_make_error(BL_ERROR_INVALID_GEOMETRY);
     }
 
-    // The delta must be enough to represent our fixed point.
-    double kDeltaLimit = 0.00390625;
-    double x_delta = bl_abs(mono_curve.first().x - mono_curve.last().x);
+    if (axl::bool_or(y_start >= y_end, y_end <= _clip_box_d.y0)) {
+      return BL_SUCCESS;
+    }
 
     uint32_t completely_out = 0;
     typename MonoCurveT::SplitStep step;
@@ -2070,7 +2295,8 @@ RestartClipLoop:
 
       return BL_SUCCESS;
     }
-    else if (mono_curve.is_left_to_right()) {
+
+    if (mono_curve.is_left_to_right()) {
       // Left-To-Right
       // ------------>
       //
@@ -2240,7 +2466,7 @@ LeftToRight_AddLine:
         }
       }
       else {
-        // Below bottom or invalid, ignore this part...
+        // Ignore if it's below bottom.
       }
     }
     else {
@@ -2420,7 +2646,7 @@ RightToLeft_AddLine:
         }
       }
       else {
-        // Below bottom or invalid, ignore this part...
+        // Ignore if it's below bottom.
       }
     }
 

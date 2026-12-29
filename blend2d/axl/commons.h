@@ -20,7 +20,7 @@
 
 namespace bl {
 
-//! \addtogroup blend2d_axl
+//! \addtogroup axl
 //! \{
 
 //! Output parameter.
@@ -1363,7 +1363,7 @@ static BL_INLINE_CONSTEXPR uint32_t unpack_u32_at_1(T x) noexcept {
 
 //! \cond INTERNAL
 
-//! \addtogroup blend2d_axl
+//! \addtogroup axl
 //! \{
 
 //! Implementation of a placement new so we don't have to depend on `<new>`.

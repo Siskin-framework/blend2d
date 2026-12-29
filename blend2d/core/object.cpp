@@ -8,6 +8,7 @@
 #include <blend2d/axl/commons.h>
 #include <blend2d/axl/mem_alloc.h>
 #include <blend2d/core/array_p.h>
+#include <blend2d/core/bit_array_p.h>
 #include <blend2d/core/coverage_set_p.h>
 #include <blend2d/core/font_p.h>
 #include <blend2d/core/font_feature_settings_p.h>
@@ -273,27 +274,42 @@ BLResult bl_object_free_dynamic(BLObjectCore* self, void* impl_ptr) noexcept {
 
   BLObjectType type = self->_d.type();
 
-  // Release BLString, BLBitArray, and BLArray<> objects.
-  if (type <= BL_OBJECT_TYPE_MAX_ARRAY) {
-    if (type < BL_OBJECT_TYPE_MIN_ARRAY) {
-      // Everything here doesn't need any specialized deallocation, so we delegate directly to dealloc_impl.
-      return ObjectLayer::dealloc_impl(impl_ptr);
-    }
-    else {
-      return free_object_t<BLArrayCore>(self, impl_ptr);
-    }
-  }
-
   switch (type) {
-    case BL_OBJECT_TYPE_GRADIENT               : return free_object_t<BLGradientCore>(self, impl_ptr);
-    case BL_OBJECT_TYPE_PATTERN                : return free_object_t<BLPatternCore>(self, impl_ptr);
+    case BL_OBJECT_TYPE_STRING                 : return free_object_t<BLStringCore>(self, impl_ptr);
+    case BL_OBJECT_TYPE_ARRAY_INT8             :
+    case BL_OBJECT_TYPE_ARRAY_UINT8            :
+    case BL_OBJECT_TYPE_ARRAY_INT16            :
+    case BL_OBJECT_TYPE_ARRAY_UINT16           :
+    case BL_OBJECT_TYPE_ARRAY_INT32            :
+    case BL_OBJECT_TYPE_ARRAY_UINT32           :
+    case BL_OBJECT_TYPE_ARRAY_INT64            :
+    case BL_OBJECT_TYPE_ARRAY_UINT64           :
+    case BL_OBJECT_TYPE_ARRAY_FLOAT32          :
+    case BL_OBJECT_TYPE_ARRAY_FLOAT64          :
+    case BL_OBJECT_TYPE_ARRAY_STRUCT_1         :
+    case BL_OBJECT_TYPE_ARRAY_STRUCT_2         :
+    case BL_OBJECT_TYPE_ARRAY_STRUCT_3         :
+    case BL_OBJECT_TYPE_ARRAY_STRUCT_4         :
+    case BL_OBJECT_TYPE_ARRAY_STRUCT_6         :
+    case BL_OBJECT_TYPE_ARRAY_STRUCT_8         :
+    case BL_OBJECT_TYPE_ARRAY_STRUCT_10        :
+    case BL_OBJECT_TYPE_ARRAY_STRUCT_12        :
+    case BL_OBJECT_TYPE_ARRAY_STRUCT_16        :
+    case BL_OBJECT_TYPE_ARRAY_STRUCT_20        :
+    case BL_OBJECT_TYPE_ARRAY_STRUCT_24        :
+    case BL_OBJECT_TYPE_ARRAY_STRUCT_32        :
+    case BL_OBJECT_TYPE_ARRAY_OBJECT           : return free_object_t<BLArrayCore>(self, impl_ptr);
+    case BL_OBJECT_TYPE_BIT_ARRAY              : return free_object_t<BLBitArrayCore>(self, impl_ptr);
+    case BL_OBJECT_TYPE_COVERAGE_SET           : return free_object_t<BLCoverageSetCore>(self, impl_ptr);
+    case BL_OBJECT_TYPE_IMAGE                  : return free_object_t<BLImageCore>(self, impl_ptr);
+    case BL_OBJECT_TYPE_PATH_D                 : return free_object_t<BLPathCore>(self, impl_ptr);
+    case BL_OBJECT_TYPE_STROKE_OPTIONS         : return free_object_t<BLStrokeOptionsCore>(self, impl_ptr);
     case BL_OBJECT_TYPE_FONT                   : return free_object_t<BLFontCore>(self, impl_ptr);
     case BL_OBJECT_TYPE_FONT_FEATURE_SETTINGS  : return free_object_t<BLFontFeatureSettingsCore>(self, impl_ptr);
     case BL_OBJECT_TYPE_FONT_VARIATION_SETTINGS: return free_object_t<BLFontVariationSettingsCore>(self, impl_ptr);
+    case BL_OBJECT_TYPE_GRADIENT               : return free_object_t<BLGradientCore>(self, impl_ptr);
+    case BL_OBJECT_TYPE_PATTERN                : return free_object_t<BLPatternCore>(self, impl_ptr);
     case BL_OBJECT_TYPE_GLYPH_BUFFER           : return free_object_t<BLGlyphBufferCore>(self, impl_ptr);
-    case BL_OBJECT_TYPE_COVERAGE_SET           : return free_object_t<BLCoverageSetCore>(self, impl_ptr);
-    case BL_OBJECT_TYPE_PATH                   : return free_object_t<BLPathCore>(self, impl_ptr);
-    case BL_OBJECT_TYPE_STROKE_OPTIONS         : return free_object_t<BLStrokeOptionsCore>(self, impl_ptr);
 
     // TODO: [STAGING] - IN PREPARATION
     // case BL_OBJECT_TYPE_PATH_EFFECT            : return free_object_t<BLPathEffectCore>(self, impl_ptr);
@@ -305,7 +321,7 @@ BLResult bl_object_free_dynamic(BLObjectCore* self, void* impl_ptr) noexcept {
       }
       else {
         // SECURITY: Anything else means we haven't handled the object type!
-        return BL_SUCCESS;
+        return bl_make_error(BL_ERROR_INVALID_STATE);
       }
     }
   }

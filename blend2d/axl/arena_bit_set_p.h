@@ -287,7 +287,7 @@ public:
         return bl_make_error(BL_ERROR_OUT_OF_MEMORY);
 
       // Normalize to bytes.
-      uint32_t capacity_in_bytes = capacity_in_bits / 8;
+      uint32_t capacity_in_bytes = capacity_in_bits / 8u;
 
       T* new_data = static_cast<T*>(allocator->alloc(capacity_in_bytes, alignof(T)));
       if (BL_UNLIKELY(!new_data))
@@ -296,7 +296,7 @@ public:
       _copy_bits(new_data, data, _words_per_bits(old_size));
 
       if (data)
-        allocator->release(data, capacity_in_bytes);
+        allocator->release(data, _capacity / 8u);
       data = new_data;
 
       _data = data;

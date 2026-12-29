@@ -21,8 +21,9 @@ static BL_INLINE BLResult bl_raster_context_build_poly_edges_t(
   const PointType* pts, size_t size, const BLMatrix2D& transform, BLTransformType transform_type) noexcept {
 
   BLResult result = work_data->edge_builder.init_from_poly(pts, size, transform, transform_type);
-  if (BL_LIKELY(result == BL_SUCCESS))
+  if (BL_LIKELY(result == BL_SUCCESS)) {
     return result;
+  }
 
   work_data->revert_edge_builder();
   return work_data->accumulate_error(result);
@@ -38,8 +39,9 @@ BLResult add_filled_polygon_edges(WorkData* work_data, const BLPoint* pts, size_
 
 BLResult add_filled_path_edges(WorkData* work_data, const BLPathView& path_view, const BLMatrix2D& transform, BLTransformType transform_type) noexcept {
   BLResult result = work_data->edge_builder.init_from_path(path_view, true, transform, transform_type);
-  if (BL_LIKELY(result == BL_SUCCESS))
+  if (BL_LIKELY(result == BL_SUCCESS)) {
     return result;
+  }
 
   work_data->revert_edge_builder();
   return work_data->accumulate_error(result);
@@ -64,14 +66,14 @@ BLResult stroke_geometry_sink(BLPathCore* a, BLPathCore* b, BLPathCore* c, const
   StrokeSink* self = static_cast<StrokeSink*>(user_data);
   EdgeBuilder<int>* edge_builder = self->edge_builder;
 
-  BL_PROPAGATE(edge_builder->add_path(a->dcast().view(), false, *self->transform, self->transform_type));
+  BL_PROPAGATE(edge_builder->add_stroke_outline(a->dcast().view(), *self->transform, self->transform_type));
 
   BL_PROPAGATE(edge_builder->flip_master_sign());
-  BL_PROPAGATE(edge_builder->add_path(b->dcast().view(), false, *self->transform, self->transform_type));
+  BL_PROPAGATE(edge_builder->add_stroke_outline(b->dcast().view(), *self->transform, self->transform_type));
   BL_PROPAGATE(edge_builder->flip_master_sign());
 
   if (!c->dcast().is_empty()) {
-    BL_PROPAGATE(edge_builder->add_path(c->dcast().view(), false, *self->transform, self->transform_type));
+    BL_PROPAGATE(edge_builder->add_stroke_outline(c->dcast().view(), *self->transform, self->transform_type));
   }
 
   return a->dcast().clear();

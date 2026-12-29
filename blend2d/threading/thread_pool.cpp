@@ -101,9 +101,13 @@ static axl::Wrap<InternalThreadPool> global_thread_pool;
 
 static void bl_thread_pool_release_internal(InternalThreadPool* self) noexcept {
   if (bl::Atomic::fetch_sub_rc(self->internal_ref_count) == 1) {
-    self->~InternalThreadPool();
-    if (self != &global_thread_pool) {
-      axl::mem_free(self);
+    void* storage = static_cast<void*>(self);
+    bool was_global_pool = (storage == &global_thread_pool);
+
+    bl_call_dtor(*self);
+
+    if (!was_global_pool) {
+      axl::mem_free(storage);
     }
   }
 }
@@ -124,9 +128,9 @@ static BLResult BL_CDECL bl_thread_pool_release(ThreadPool* self_) noexcept {
   // However, we have to first shut down all the threads, and then we can actually destroy the pool itself.
   if (bl::Atomic::fetch_sub_rc(self->ref_count) == 1) {
     // First try to destroy all threads - this could possibly fail.
-    if (bl::Atomic::fetch_strong(self->created_thread_count) != 0)
+    if (bl::Atomic::fetch_strong(self->created_thread_count) != 0) {
       self->perform_exit_cleanup();
-
+    }
     bl_thread_pool_release_internal(self);
   }
 

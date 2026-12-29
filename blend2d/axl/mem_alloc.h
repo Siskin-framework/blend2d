@@ -12,7 +12,7 @@
 
 namespace bl::axl {
 
-//! \addtogroup blend2d_axl
+//! \addtogroup axl
 //! \{
 
 // Memory Allocation

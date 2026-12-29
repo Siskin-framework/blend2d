@@ -189,9 +189,6 @@ public:
   //! Work data for each worker thread.
   WorkData** _work_data_storage;
 
-  //! Work synchronization
-  WorkerSynchronization _synchronization;
-
   //! Indicates that a worker manager is active.
   uint32_t _is_active;
   //! Number of worker threads.
@@ -206,6 +203,9 @@ public:
   uint32_t _command_queue_limit;
   //! Count of data slots.
   uint32_t _state_slot_count;
+
+  //! Work synchronization
+  WorkerSynchronization _synchronization;
 
   //! \}
 
@@ -222,14 +222,14 @@ public:
       _thread_pool{},
       _worker_threads{},
       _work_data_storage{},
-      _synchronization(),
       _is_active{},
       _thread_count{},
       _band_count{},
       _batch_id{1},
       _command_queue_count{},
       _command_queue_limit{},
-      _state_slot_count{} {}
+      _state_slot_count{},
+      _synchronization() {}
 
   BL_INLINE ~WorkerManager() noexcept {
     // Cannot be active upon destruction!

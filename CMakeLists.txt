@@ -3,7 +3,7 @@
 
 # To consume blend2d as a dependency, use `blend2d::blend2d` alias.
 
-cmake_minimum_required(VERSION 3.24 FATAL_ERROR)
+cmake_minimum_required(VERSION 3.30 FATAL_ERROR)
 
 # Blend2D - Integration
 # =====================
@@ -122,6 +122,7 @@ set(BLEND2D_SRC_LIST
 
   blend2d/core/api.h
   blend2d/core/api_build_p.h
+  blend2d/core/api_build_compiler_check_p.h
   blend2d/core/api_build_test_p.h
   blend2d/core/api_impl.h
   blend2d/core/api_internal_p.h
@@ -603,6 +604,24 @@ function(blend2d_detect_sanitizers out)
   set(${out} "${_out_array}" PARENT_SCOPE)
 endfunction()
 
+# Check MSVC compiler requirements - this stops at configure-time in case the compiler is broken.
+function(blend2d_check_msvc_compiler)
+  set(CMAKE_REQUIRED_INCLUDES "${CMAKE_CURRENT_LIST_DIR}")
+  check_c_source_compiles("
+    #include <blend2d/core/api_build_compiler_check_p.h>
+    int main() { return 0; }
+  " BLEND2D_WORKING_MSVC_COMPILER)
+
+  if (NOT BLEND2D_WORKING_MSVC_COMPILER)
+    message(FATAL_ERROR
+      "Compiler ${CMAKE_CXX_COMPILER_ID} ${CMAKE_CXX_COMPILER_VERSION} is broken and cannot properly compile Blend2D!"
+      "\n"
+      "See <blend2d/core/api_build_compiler_check_p.h> for more details. To resolve this issue, upgrade your compiler to a newer version or use clang-cl to build Blend2D."
+      "\n"
+      "This only applies to building Blend2D, you can still consume it with this compiler.")
+  endif()
+endfunction()
+
 function(blend2d_add_target target target_type)
   set(multi_value_args SOURCES INCLUDE_DIRS CFLAGS CFLAGS_DBG CFLAGS_REL LFLAGS LIBRARIES)
   cmake_parse_arguments("ARG" "" "" "${multi_value_args}" ${ARGN})
@@ -687,6 +706,8 @@ if ("x${CMAKE_CXX_COMPILER_ID}" STREQUAL "xMSVC" OR "x${CMAKE_CXX_COMPILER_FRONT
 
   if ("${CMAKE_CXX_COMPILER_ID}" STREQUAL "Clang")
     list(APPEND BLEND2D_PRIVATE_CFLAGS -clang:-fno-rtti -clang:-fno-math-errno -clang:-fno-trapping-math)
+  else()
+    blend2d_check_msvc_compiler()
   endif()
   blend2d_detect_cflags(BLEND2D_PRIVATE_CFLAGS -Zc:arm64-aliased-neon-types-)   # [-] ARM64 aliased neon types
 elseif ("${CMAKE_CXX_COMPILER_ID}" MATCHES "GNU|Clang")
@@ -705,7 +726,7 @@ elseif ("${CMAKE_CXX_COMPILER_ID}" MATCHES "GNU|Clang")
   list(APPEND BLEND2D_PRIVATE_CFLAGS -fno-threadsafe-statics)                   # [-] Don't add guards when initializing statics (we don't need it).
   list(APPEND BLEND2D_PRIVATE_CFLAGS -fno-exceptions -fno-rtti)                 # [-] Disable exceptions and RTTI (we never throw, we don't need RTTI).
   list(APPEND BLEND2D_PRIVATE_CFLAGS_REL -O2)                                   # [+] Compiling with -O2 in release mode is what we generally want.
-  list(APPEND BLEND2D_PRIVATE_CFLAGS_REL -fmerge-all-constants)                 # [+] We don't need unique address per constant (merging improves library size).
+  blend2d_detect_cflags(BLEND2D_PRIVATE_CFLAGS_REL -fmerge-all-constants)       # [+] We don't need unique address per constant (merging improves library size).
 
   # -fno-semantic-interposition is not available on apple - the compiler issues a warning, which is not detected.
   if (NOT APPLE)
@@ -853,7 +874,6 @@ else()
   # Dependency: pthread (required so Blend2D can use pthread_rwlock, pthread_create, ...).
   check_c_source_compiles("
     #include <pthread.h>
-
     static void* thread_entry_point(void* arg) { return arg; }
     int main() {
       pthread_rwlock_t m;
@@ -868,8 +888,7 @@ else()
 
       pthread_t handle;
       return pthread_create(&handle, &attr, thread_entry_point, (void*)0);
-    }
-    " BLEND2D_LIBC_HAS_LIBPTHREAD)
+    }" BLEND2D_LIBC_HAS_LIBPTHREAD)
   if (BLEND2D_LIBC_HAS_LIBPTHREAD)
     message(STATUS "[blend2d] Library 'libpthread' provided by 'libc' (not linking to libpthread)")
   else()
@@ -881,8 +900,7 @@ else()
     #include <math.h>
     int main(int argc, char* argv[]) {
       (void)argv; return (int)sin((double)argc * 0.1234);
-    }
-    " BLEND2D_LIBC_HAS_LIBM)
+    }" BLEND2D_LIBC_HAS_LIBM)
   if (BLEND2D_LIBC_HAS_LIBM)
     message(STATUS "[blend2d] Library 'libm' provided by 'libc' (not linking to libm)")
   else()
@@ -896,22 +914,17 @@ if (BLEND2D_BUILD_WITH_JIT)
   if (BLEND2D_EXTERNAL_ASMJIT)
     message(STATUS "[blend2d] Trying to find external AsmJit ('BLEND2D_EXTERNAL_ASMJIT=${BLEND2D_EXTERNAL_ASMJIT}')\n")
     message(WARNING
-      "Using external AsmJit library means you are opting out of using the\n"
-      "bundled one, which is the preferred way especially if Blend2D is compiled\n"
-      "as a shared library. In that case AsmJit is configured by Blend2D to only\n"
-      "include the target architecture that is actually used (all foreign backends\n"
-      "are disabled) and is built the same way as Blend2D (without exceptions/rtti).\n"
+      "Using external AsmJit when building Blend2D means you are opting out of using the bundled one, which is the preferred "
+      "way especially if Blend2D is compiled as a shared library. In that case AsmJit is configured by Blend2D to only "
+      "include the target architecture that is actually used (all foreign backends are disabled) and is built the same way as "
+      "Blend2D (without exceptions/rtti)."
       "\n"
-      "In general, using external AsmJit option was introduced for package managers\n"
-      "that prefer each dependency to be built separately. In this case the burden\n"
-      "of configuring the dependency is on you.\n"
+      "In general, using external AsmJit option was introduced for package managers that must build each dependency separately. "
+      "However, it should still be properly configured, preferably built with no-exceptions and rtti enabled to conform to build "
+      "options required by Blend2D."
       "\n"
-      "Do you want a smaller binary? Use 'ASMJIT_NO_FOREIGN' option to disable foreign\n"
-      "architectures.\n"
-      "\n"
-      "If you are concerned about security (not using anything bundled) you can\n"
-      "just git checkout https://github.com/asmjit/asmjit into [root]/3rdparty/asmjit\n"
-      "or set ASMJIT_DIR variable to point to a previously checked out AsmJit.\n")
+      "If you are concerned about security (not using anything bundled) you can just git checkout https://github.com/asmjit/asmjit "
+      "into [blend2d_root]/3rdparty/asmjit or set ASMJIT_DIR variable to point to directory of a previously checked out AsmJit.")
     find_package(asmjit REQUIRED)
     list(APPEND BLEND2D_LIBS asmjit::asmjit)
   else()
@@ -924,23 +937,19 @@ if (BLEND2D_BUILD_WITH_JIT)
         endif()
       endforeach()
       if (NOT DEFINED ASMJIT_DIR)
-        message(FATAL
-          "[blend2d] Unable to find AsmJit, please see <https://blend2d.com/doc/build-instructions.html>\n"
+        message(FATAL_ERROR
+          "Unable to find AsmJit, please visit build instructions for more details:\n"
+          "  - https://blend2d.com/doc/build-instructions.html"
           "\n"
           "Blend2D expects AsmJit to be in the following directories:\n"
-          "\n"
           "  - ASMJIT_DIR               - CMake variable specifying AsmJit directory\n"
-          "  - '<root>/3rdparty/asmjit' - asmjAsmJitit placed into 3rdparty subdirectory (dev & releases)\n"
-          "  - '<root>/../asmjit'       - AsmJit placed outside of blend2d project (development)\n"
-          "\n"
-          "Alternatively, if you use C/C++ package managers and would like to use\n"
-          "a packaged AsmJit instead, set 'BLEND2D_EXTERNAL_ASMJIT' cmake variable to ON.\n"
-          "This way Blend2D would not try to auto-detect the location of AsmJit and would\n"
-          "try to find it by using find_package() instead. Please note that using extenal\n"
-          "AsmJit means that Blend2D would not be able to avoid linking to a C++ standard\n"
-          "library, which it avoids by default when building a shared Blend2D library with\n"
-          "bundled AsmJit."
-        )
+          "  - '<root>/3rdparty/asmjit' - AsmJit in 3rdparty subdirectory (dev & releases)\n"
+          "  - '<root>/../asmjit'       - AsmJit outside of Blend2D project (development)\n"
+          "Alternatively, if you use package managers and would like to use a packaged AsmJit instead, set "
+          " 'BLEND2D_EXTERNAL_ASMJIT' cmake variable to ON. This way Blend2D would not try to auto-detect "
+          "the location of AsmJit and would try to find it by using find_package() instead. Please note that "
+          "using external AsmJit means that Blend2D would not be able to avoid linking to a C++ standard "
+          "library, which it avoids by default when building a shared Blend2D library with bundled AsmJit.")
       endif()
     endif()
 
@@ -1157,7 +1166,7 @@ if (BLEND2D_TEST)
   endif()
 
   # Standalone benchmarks.
-  foreach(app bl_bench_coverage_set bl_bench_image_codecs bl_bench_outline_decoder)
+  foreach(app bl_bench_context_ops bl_bench_coverage_set bl_bench_image_codecs bl_bench_outline_decoder)
     blend2d_add_target(${app} EXECUTABLE
       SOURCES    blend2d-testing/commons/zero_lib.cpp
                  blend2d-testing/commons/zero_lib.h
@@ -1169,6 +1178,22 @@ if (BLEND2D_TEST)
       CFLAGS_DBG ${BLEND2D_PRIVATE_CFLAGS_DBG}
       CFLAGS_REL ${BLEND2D_PRIVATE_CFLAGS_REL})
   endforeach()
+
+  target_sources(bl_bench_context_ops PRIVATE
+    blend2d-testing/resources/shape_data.cpp
+    blend2d-testing/resources/shape_data.h)
+
+  # This benchmark calls the internal edge builder used by the raster context.
+  if (BLEND2D_STATIC)
+    blend2d_add_target(bl_bench_edge_builder EXECUTABLE
+      SOURCES    blend2d-testing/commons/zero_lib.cpp
+                 blend2d-testing/bench/bl_bench_edge_builder.cpp
+      LIBRARIES  blend2d::blend2d
+      CFLAGS     ${BLEND2D_PRIVATE_CFLAGS}
+      CFLAGS_DBG ${BLEND2D_PRIVATE_CFLAGS_DBG}
+      CFLAGS_REL ${BLEND2D_PRIVATE_CFLAGS_REL}
+      INCLUDE_DIRS ${ASMJIT_INCLUDE_DIRS})
+  endif()
 
   # Blend2D C & C++ Samples
   # -----------------------
@@ -1316,6 +1341,7 @@ if (BLEND2D_DEMOS)
                 bl_demo_circles
                 bl_demo_gradients
                 bl_demo_image_view
+                bl_demo_letters
                 bl_demo_particles
                 bl_demo_paths
                 bl_demo_pattern

@@ -20,7 +20,7 @@ namespace bl::Pipeline::JIT {
 // Pipeline::JIT::Runtime - Globals
 // ================================
 
-axl::Wrap<JITPipeRuntime> JITPipeRuntime::_global;
+axl::Wrap<JITPipeRuntime> jit_rt;
 
 // Pipeline::JIT::Runtime - FunctionCache
 // ======================================
@@ -420,7 +420,7 @@ FillFunc JITPipeRuntime::_compile_fill_func(uint32_t signature) noexcept {
 static void BL_CDECL bl_dynamic_pipe_rt_resource_info([[maybe_unused]] BLRuntimeContext* rt, BLRuntimeResourceInfo* resource_info) noexcept {
   using namespace bl;
 
-  Pipeline::JIT::JITPipeRuntime& jit_pipe_runtime = Pipeline::JIT::JITPipeRuntime::_global();
+  Pipeline::JIT::JITPipeRuntime& jit_pipe_runtime = Pipeline::JIT::jit_rt();
   asmjit::JitAllocator::Statistics pipe_stats = jit_pipe_runtime._jit_runtime.allocator().statistics();
 
   resource_info->vm_used += pipe_stats.used_size();
@@ -433,12 +433,12 @@ static void BL_CDECL bl_dynamic_pipe_rt_resource_info([[maybe_unused]] BLRuntime
 static void BL_CDECL bl_dynamic_pipe_rt_shutdown([[maybe_unused]] BLRuntimeContext* rt) noexcept {
   using namespace bl;
 
-  Pipeline::JIT::JITPipeRuntime::_global.destroy();
+  Pipeline::JIT::jit_rt.destroy();
 }
 
 void bl_dynamic_pipeline_rt_init(BLRuntimeContext* rt) noexcept {
   using namespace bl;
-  Pipeline::JIT::JITPipeRuntime::_global.init();
+  Pipeline::JIT::jit_rt.init();
 
   rt->shutdown_handlers.add(bl_dynamic_pipe_rt_shutdown);
   rt->resource_info_handlers.add(bl_dynamic_pipe_rt_resource_info);

@@ -88,7 +88,7 @@ extern "C" void __tsan_release(void *addr);
 // Turn off deprecation warnings when building 'blend2d'. Required as <blend2d/blend2d.h> and other headers include
 // some essential C headers that could in some cases warn about using functions such as `snprintf()`, which we use
 // correctly.
-#ifdef _MSC_VER
+#if defined(_MSC_VER)
   #if !defined(_CRT_SECURE_NO_DEPRECATE)
     #define _CRT_SECURE_NO_DEPRECATE
   #endif
@@ -207,6 +207,7 @@ extern "C" void __tsan_release(void *addr);
 // build - Include API
 // ===================
 
+#include <blend2d/core/api_build_compiler_check_p.h>
 #include <blend2d/core/api.h>
 #include <blend2d/core/api_impl.h>
 #include <blend2d/core/api_internal_p.h>

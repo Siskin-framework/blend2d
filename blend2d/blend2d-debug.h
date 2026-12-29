@@ -799,7 +799,7 @@ static void bl_debug_object_(const void* obj, const char* name, int indent) {
       break;
     }
 
-    case BL_OBJECT_TYPE_PATH: {
+    case BL_OBJECT_TYPE_PATH_D: {
       bl_debug_path_((const BLPathCore*)obj, name, indent);
       break;
     }

@@ -10,6 +10,7 @@
 #include <blend2d/core/gradient_p.h>
 #include <blend2d/core/image_p.h>
 #include <blend2d/core/pattern_p.h>
+#include <blend2d/geometry/bezier_p.h>
 
 // Context - Tests
 // ===============
@@ -403,6 +404,447 @@ TEST_CASE(core_context_state) {
 
     EXPECT_OK(ctx.reset_transform());
     EXPECT_EQ(ctx.user_transform(), BLMatrix2D::make_identity());
+  }
+}
+
+TEST_CASE(core_context_stroke_options_lifetime) {
+  const float dashes[] = { 1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f };
+  BLStrokeOptions options;
+
+  EXPECT_OK(options.set_dash_array(dashes, BL_ARRAY_SIZE(dashes)));
+  EXPECT_TRUE(options._d.is_dynamic());
+
+  const BLStrokeOptionsImpl* impl = options._d.impl<BLStrokeOptionsImpl>();
+  EXPECT_EQ(ObjectLayer::get_impl_ref_count(impl), 1u * ObjectLayer::kImplRCScale);
+
+  BLImage target(16, 16, BL_FORMAT_PRGB32);
+  BLContext ctx;
+
+  EXPECT_OK(ctx.begin(target));
+  EXPECT_OK(ctx.set_stroke_options(options));
+  EXPECT_EQ(ObjectLayer::get_impl_ref_count(impl), 2u * ObjectLayer::kImplRCScale);
+
+  EXPECT_OK(ctx.save());
+  EXPECT_OK(ctx.set_stroke_width(2.0f));
+  EXPECT_EQ(ObjectLayer::get_impl_ref_count(impl), 3u * ObjectLayer::kImplRCScale);
+
+  EXPECT_OK(ctx.end());
+  EXPECT_EQ(ObjectLayer::get_impl_ref_count(impl), 1u * ObjectLayer::kImplRCScale);
+}
+
+static void render_curve_test_path(
+  BLImage& dst, const BLPath& path, const BLRect& clip, uint32_t thread_count, float tolerance,
+  BLFillRule fill_rule = BL_FILL_RULE_NON_ZERO) noexcept {
+
+  EXPECT_OK(dst.create(64, 64, BL_FORMAT_PRGB32));
+  BLContextCreateInfo options{};
+  options.thread_count = thread_count;
+
+  BLContext ctx;
+  EXPECT_OK(ctx.begin(dst, options));
+  EXPECT_OK(ctx.clear_all());
+  EXPECT_OK(ctx.clip_to_rect(clip));
+  EXPECT_OK(ctx.set_flatten_tolerance(tolerance));
+  EXPECT_OK(ctx.set_fill_rule(fill_rule));
+  EXPECT_OK(ctx.fill_path(path, BLRgba32(0xFFFFFFFFu)));
+  EXPECT_OK(ctx.flush(BL_CONTEXT_FLUSH_SYNC));
+  EXPECT_EQ(ctx.accumulated_error_flags(), 0u);
+  EXPECT_OK(ctx.end());
+}
+
+TEST_CASE(core_context_fill_curves_with_x_extrema) {
+  BLPath curves[3];
+  EXPECT_OK(curves[0].move_to(20.0, 8.0));
+  EXPECT_OK(curves[0].quad_to(60.0, 32.0, 20.0, 56.0));
+  EXPECT_OK(curves[0].close());
+  EXPECT_OK(curves[1].move_to(20.0, 8.0));
+  EXPECT_OK(curves[1].cubic_to(60.0, 24.0, 60.0, 40.0, 20.0, 56.0));
+  EXPECT_OK(curves[1].close());
+  EXPECT_OK(curves[2].move_to(50.0, 8.0));
+  EXPECT_OK(curves[2].cubic_to(50.0, 32.0, 36.0, 56.0, 20.0, 56.0));
+  EXPECT_OK(curves[2].close());
+
+  const BLRect clips[] = {BLRect(0, 0, 64, 64), BLRect(0, 0, 37, 64)};
+  for (size_t i = 0; i < BL_ARRAY_SIZE(curves); i++) {
+    BLPath reversed;
+    EXPECT_OK(reversed.add_reversed_path(curves[i]));
+    const BLPath* directions[] = {&curves[i], &reversed};
+
+    for (const BLPath* path : directions) {
+      for (const BLRect& clip : clips) {
+        BLImage image;
+        render_curve_test_path(image, *path, clip, 0, 0.2f);
+        BLImageData data;
+        EXPECT_OK(image.get_data(&data));
+        const uint8_t* scanline = static_cast<const uint8_t*>(data.pixel_data) + 32 * data.stride;
+        const uint32_t* pixels = reinterpret_cast<const uint32_t*>(scanline);
+
+        EXPECT_EQ(pixels[17], 0u);
+        EXPECT_EQ(pixels[54], 0u);
+        if (i < 2) {
+          // Both curves turn to the right of their endpoints at x=20. The cubic reaches x=50.
+          EXPECT_EQ(pixels[34], 0xFFFFFFFFu);
+          EXPECT_EQ(pixels[45], i == 1 && clip.w > 45.0 ? 0xFFFFFFFFu : 0u);
+        }
+        else {
+          EXPECT_EQ(pixels[36], 0xFFFFFFFFu);
+          EXPECT_EQ(pixels[40], clip.w > 40.0 ? 0xFFFFFFFFu : 0u);
+        }
+      }
+    }
+  }
+}
+
+TEST_CASE(core_context_fill_conic_extreme_weights) {
+  const BLPoint start(8.0, 52.0);
+  const BLPoint control(31.0, 5.0);
+  const BLPoint end(57.0, 48.0);
+  const BLPoint tail(62.0, 60.0);
+
+  BLPath polyline;
+  EXPECT_OK(polyline.move_to(start));
+  EXPECT_OK(polyline.line_to(control));
+  EXPECT_OK(polyline.line_to(end));
+  EXPECT_OK(polyline.line_to(tail));
+  EXPECT_OK(polyline.close());
+
+  const double weights[] = {Math::nan<double>(), Math::inf<double>(), -Math::inf<double>(), -1.0, 1e20, axl::max_value<double>()};
+  const uint32_t thread_counts[] = {0, 2};
+  const BLRect clips[] = {BLRect(0, 0, 64, 64), BLRect(15, 11, 34, 41)};
+
+  for (uint32_t thread_count : thread_counts) {
+    for (const BLRect& clip : clips) {
+      BLImage expected;
+      render_curve_test_path(expected, polyline, clip, thread_count, 0.25f);
+
+      for (double weight : weights) {
+        BLPath conic;
+        EXPECT_OK(conic.move_to(start));
+        EXPECT_OK(conic.conic_to(control, end, weight));
+        EXPECT_OK(conic.line_to(tail));
+        EXPECT_OK(conic.close());
+
+        BLImage actual;
+        render_curve_test_path(actual, conic, clip, thread_count, 0.25f);
+        EXPECT_TRUE(actual.equals(expected))
+          .message("weight=%g, thread_count=%u, clip=(%g, %g, %g, %g)", weight, thread_count, clip.x, clip.y, clip.w, clip.h);
+      }
+    }
+  }
+}
+
+static void add_reference_conic_quads(BLPath& path, Geometry::ConicRef curve, uint32_t depth) noexcept {
+  if (depth == 0) {
+    EXPECT_OK(path.quad_to(curve[1], curve[2]));
+    return;
+  }
+
+  Geometry::Conic<BLPoint> left, right;
+  Geometry::conic_split(curve, Geometry::conic_out(left), Geometry::conic_out(right));
+  add_reference_conic_quads(path, Geometry::conic_ref(left), depth - 1);
+  add_reference_conic_quads(path, Geometry::conic_ref(right), depth - 1);
+}
+
+TEST_CASE(core_context_fill_conic_subdivision) {
+  const BLPoint curves[][3] = {
+    {{8.0, 52.0}, {31.0, 5.0}, {57.0, 48.0}},
+    {{8.0, 52.0}, {32.0, 5.0}, {56.0, 52.0}},
+    {{9.0, 9.0}, {43.0, 9.0}, {43.0, 51.0}},
+    {{43.0, 51.0}, {43.0, 9.0}, {9.0, 9.0}}
+  };
+  const BLRect clip(0, 0, 64, 64);
+  const struct {
+    double weight;
+    float tolerance;
+    uint32_t depth;
+  } cases[] = {
+    {1.0, 0.25f, 0},
+    {1.03125, 0.25f, 1},
+    // At depth five the first curve's estimated error still exceeds the tolerance, exercising the cap.
+    {2.0, 0.01f, 5}
+  };
+
+  for (size_t i = 0; i < BL_ARRAY_SIZE(curves); i++) {
+    const BLPoint* points = curves[i];
+    for (const auto& test : cases) {
+      BLPath conic;
+      EXPECT_OK(conic.move_to(points[0]));
+      EXPECT_OK(conic.conic_to(points[1], points[2], test.weight));
+      EXPECT_OK(conic.close());
+
+      BLPath quads;
+      EXPECT_OK(quads.move_to(points[0]));
+      add_reference_conic_quads(quads, Geometry::conic_ref(points, test.weight), test.depth);
+      EXPECT_OK(quads.close());
+
+      BLImage actual, expected;
+      render_curve_test_path(actual, conic, clip, 0, test.tolerance);
+      render_curve_test_path(expected, quads, clip, 0, test.tolerance);
+      EXPECT_TRUE(actual.equals(expected)).message(
+        "curve=%zu, weight=%g, tolerance=%g, expected_quads=%u", i, test.weight, double(test.tolerance), 1u << test.depth);
+    }
+  }
+}
+
+TEST_CASE(core_context_fill_curve_reversals) {
+  BLPath curves[4];
+
+  // The cubic has a zero-length chord but encloses an area.
+  EXPECT_OK(curves[0].move_to(24, 25));
+  EXPECT_OK(curves[0].cubic_to(2, 1, 46, 1, 24, 25));
+  EXPECT_OK(curves[0].close());
+
+  EXPECT_OK(curves[1].move_to(14, 26));
+  EXPECT_OK(curves[1].quad_to(24, 2, 34, 26));
+  EXPECT_OK(curves[1].quad_to(24, 45, 14, 26));
+  EXPECT_OK(curves[1].close());
+
+  EXPECT_OK(curves[2].move_to(14, 26));
+  EXPECT_OK(curves[2].conic_to(24, 2, 34, 26, 3.0));
+  EXPECT_OK(curves[2].conic_to(24, 45, 14, 26, 3.0));
+  EXPECT_OK(curves[2].close());
+
+  // Only the second of these four cubics crosses the clip.
+  EXPECT_OK(curves[3].move_to(16, 10));
+  EXPECT_OK(curves[3].cubic_to(19, 5, 28, 5, 32, 10));
+  EXPECT_OK(curves[3].cubic_to(58, 12, 58, 30, 32, 32));
+  EXPECT_OK(curves[3].cubic_to(28, 37, 19, 37, 16, 32));
+  EXPECT_OK(curves[3].cubic_to(12, 28, 12, 14, 16, 10));
+  EXPECT_OK(curves[3].close());
+
+  const BLPointI inside[] = {{24, 13}, {24, 26}, {24, 13}, {39, 20}};
+  const BLPointI outside[] = {{24, 4}, {24, 13}, {24, 4}, {40, 20}};
+  const BLRect clips[] = {{0, 0, 64, 64}, {0, 0, 64, 64}, {0, 0, 64, 64}, {8, 4, 32, 38}};
+  const uint32_t thread_counts[] = {0, 2};
+  const BLFillRule fill_rules[] = {BL_FILL_RULE_NON_ZERO, BL_FILL_RULE_EVEN_ODD};
+
+  for (size_t i = 0; i < BL_ARRAY_SIZE(curves); i++) {
+    BLPath doubled;
+    EXPECT_OK(doubled.add_path(curves[i]));
+    EXPECT_OK(doubled.add_path(curves[i]));
+
+    for (uint32_t thread_count : thread_counts) {
+      for (BLFillRule fill_rule : fill_rules) {
+        BLImage image;
+        render_curve_test_path(image, doubled, clips[i], thread_count, 0.2f, fill_rule);
+
+        BLImageData data;
+        EXPECT_OK(image.get_data(&data));
+        auto pixel_at = [&](const BLPointI& pt) noexcept {
+          const uint8_t* row = static_cast<const uint8_t*>(data.pixel_data) + pt.y * data.stride;
+          return reinterpret_cast<const uint32_t*>(row)[pt.x];
+        };
+        EXPECT_EQ(pixel_at(inside[i]), fill_rule == BL_FILL_RULE_NON_ZERO ? 0xFFFFFFFFu : 0u);
+        EXPECT_EQ(pixel_at(outside[i]), 0u);
+      }
+    }
+  }
+}
+
+static void check_invalid_geometry_rendering(BLGeometryType type, const void* geometry, bool stroke, uint32_t thread_count) noexcept {
+  const BLRgba32 color(0xFFFFFFFFu);
+  const BLRgba32 marker_color(0xFF8F8F8Fu);
+  const BLRectI clip(4, 4, 24, 24);
+  const BLRectI marker(30, 30, 1, 1);
+
+  BLImage image(32, 64, BL_FORMAT_PRGB32);
+  BLContextCreateInfo options{};
+  options.thread_count = thread_count;
+
+  BLContext ctx;
+  EXPECT_OK(ctx.begin(image, options));
+  EXPECT_OK(ctx.clear_all());
+  EXPECT_OK(ctx.clip_to_rect(clip));
+  EXPECT_OK(ctx.set_stroke_width(2.0f));
+
+  BLResult result = stroke ? ctx.stroke_geometry(type, geometry, color) : ctx.fill_geometry(type, geometry, color);
+  EXPECT_TRUE(result == BL_SUCCESS || result == BL_ERROR_INVALID_GEOMETRY);
+  EXPECT_OK(ctx.flush(BL_CONTEXT_FLUSH_SYNC));
+
+  BLContextErrorFlags errors = ctx.accumulated_error_flags();
+  EXPECT_TRUE(errors == BL_CONTEXT_ERROR_NO_FLAGS || errors == BL_CONTEXT_ERROR_FLAG_INVALID_GEOMETRY);
+
+  // Verify that a subsequent draw works and that rejected geometry leaves no partial coverage.
+  EXPECT_OK(ctx.restore_clipping());
+  EXPECT_OK(ctx.fill_rect(marker, marker_color));
+  EXPECT_OK(ctx.end());
+
+  BLImageData data;
+  EXPECT_OK(image.get_data(&data));
+
+  bool rejected = result == BL_ERROR_INVALID_GEOMETRY || errors == BL_CONTEXT_ERROR_FLAG_INVALID_GEOMETRY;
+  for (int y = 0; y < image.height(); y++) {
+    const uint8_t* row = static_cast<const uint8_t*>(data.pixel_data) + y * data.stride;
+    const uint32_t* pixels = reinterpret_cast<const uint32_t*>(row);
+    for (int x = 0; x < image.width(); x++) {
+      if (rejected || x < clip.x || x >= clip.x + clip.w || y < clip.y || y >= clip.y + clip.h) {
+        uint32_t expected_color = x == marker.x && y == marker.y ? marker_color.value : 0u;
+        EXPECT_EQ(pixels[x], expected_color)
+          .message("pixel at [%d, %d] outside of clip-box is 0x%08X, but expected is 0x%08X (rejected=%s)",
+            x, y, pixels[x], expected_color, rejected ? "true" : "false");
+      }
+    }
+  }
+}
+
+static constexpr double non_finite_coordinates[] = {Math::nan<double>(), Math::inf<double>(), -Math::inf<double>()};
+static constexpr double extreme_coordinates[] = {1e200, -1e200, axl::max_value<double>(), -axl::max_value<double>()};
+
+static void test_context_geometry_coordinates(BLSpan<const double> input_values, bool stroke) noexcept {
+  const uint32_t thread_counts[] = {0, 2};
+
+  for (double input_value : input_values) {
+    for (unsigned variation = 0; variation < 8; variation++) {
+      BLPath prefix;
+      EXPECT_OK(prefix.move_to(6.0, 6.0));
+      EXPECT_OK(prefix.line_to(10.0, 20.0));
+      EXPECT_OK(prefix.line_to(6.0, 22.0));
+
+      // Keep an edge inside the clip before introducing an invalid endpoint or control point.
+      BLPath line(prefix), quad(prefix), conic(prefix), cubic(prefix);
+      BLPoint vertices[] = {{6.0, 6.0}, {10.0, 20.0}, {6.0, 22.0}, {16.0, 400.0}};
+
+      switch (variation) {
+        case 0:
+          EXPECT_OK(line.line_to(input_value, 100.0));
+          EXPECT_OK(quad.quad_to(input_value, 12.0, 17.0, 20.0));
+          EXPECT_OK(conic.conic_to(input_value, 25.0, 17.0, 20.0, 0.75));
+          EXPECT_OK(cubic.cubic_to(input_value, 25.0, -128.0, 122.0, 127.0, 230.0));
+          break;
+
+        case 1:
+          EXPECT_OK(line.line_to(100.0, input_value));
+          EXPECT_OK(quad.quad_to(12.0, input_value, 17.0, 20.0));
+          EXPECT_OK(conic.conic_to(25.0, input_value, 17.0, 20.0, 0.75));
+          EXPECT_OK(cubic.cubic_to(25.0, input_value, 18.0, 12.0, 17.0, 20.0));
+          break;
+
+        case 2:
+          EXPECT_OK(line.line_to(input_value, 100.0));
+          EXPECT_OK(quad.quad_to(4.0, 12.0, input_value, 20.0));
+          EXPECT_OK(conic.conic_to(14.3, 25.0, input_value, 20.0, 0.75));
+          EXPECT_OK(cubic.cubic_to(14.3, 25.0, input_value, 122.0, 127.0, 230.0));
+          break;
+
+        case 3:
+          EXPECT_OK(line.line_to(input_value, 100.0));
+          EXPECT_OK(quad.quad_to(33.0, 12.0, 17.0, input_value));
+          EXPECT_OK(conic.conic_to(14.3, 25.0, 20.0, input_value, 0.75));
+          EXPECT_OK(cubic.cubic_to(14.3, 25.0, 122.0, input_value, 127.0, 230.0));
+          break;
+
+        case 4:
+          EXPECT_OK(line.line_to(input_value, 100.0));
+          EXPECT_OK(quad.quad_to(33.0, 12.0, 17.0, input_value));
+          EXPECT_OK(conic.conic_to(14.3, 25.0, 20.0, input_value, 0.75));
+          EXPECT_OK(cubic.cubic_to(14.3, 25.0, 122.0, 33.0, input_value, 230.0));
+          break;
+
+        case 5:
+          EXPECT_OK(line.line_to(input_value, 100.0));
+          EXPECT_OK(quad.quad_to(33.0, 12.0, 17.0, input_value));
+          EXPECT_OK(conic.conic_to(14.3, 25.0, 20.0, 54.0, input_value));
+          EXPECT_OK(cubic.cubic_to(14.3, 25.0, 122.0, 33.0, 125.0, input_value));
+          break;
+
+        case 6:
+          EXPECT_OK(line.line_to(input_value, input_value));
+          EXPECT_OK(quad.quad_to(input_value, 12.0, 17.0, input_value));
+          EXPECT_OK(conic.conic_to(input_value, 25.0, 17.0, input_value, 0.75));
+          EXPECT_OK(cubic.cubic_to(input_value, 25.0, input_value, 122.0, 127.0, 230.0));
+          break;
+
+        case 7:
+          EXPECT_OK(line.line_to(100.0, input_value));
+          EXPECT_OK(quad.quad_to(12.0, input_value, input_value, 20.0));
+          EXPECT_OK(conic.conic_to(25.0, input_value, 17.0, 20.0, input_value));
+          EXPECT_OK(cubic.cubic_to(25.0, input_value, input_value, 12.0, 17.0, 20.0));
+          break;
+      }
+
+      if (variation & 1) {
+        vertices[variation / 2u].x = input_value;
+      }
+      else {
+        vertices[variation / 2u].y = input_value;
+      }
+
+      const BLSpan<const BLPoint> polygon{vertices, BL_ARRAY_SIZE(vertices)};
+      const struct {
+        const char* name;
+        BLGeometryType type;
+        const void* data;
+      } geometries[] = {
+        {"line", BL_GEOMETRY_TYPE_PATH_D, &line},
+        {"quad", BL_GEOMETRY_TYPE_PATH_D, &quad},
+        {"conic", BL_GEOMETRY_TYPE_PATH_D, &conic},
+        {"cubic", BL_GEOMETRY_TYPE_PATH_D, &cubic},
+        {"polygon", BL_GEOMETRY_TYPE_POLYGON_D, &polygon}
+      };
+
+      for (const auto& geometry : geometries) {
+        for (uint32_t thread_count : thread_counts) {
+          TEST_LOG("%s %s (invalid_value=%g, thread_count=%u)",
+                  stroke ? "Stroke" : "Fill", geometry.name, input_value, thread_count);
+          check_invalid_geometry_rendering(geometry.type, geometry.data, stroke, thread_count);
+        }
+      }
+    }
+  }
+}
+
+TEST_CASE(core_context_fill_invalid_geometry) {
+  test_context_geometry_coordinates({non_finite_coordinates, BL_ARRAY_SIZE(non_finite_coordinates)}, false);
+}
+
+TEST_CASE(core_context_fill_extreme_geometry) {
+  test_context_geometry_coordinates({extreme_coordinates, BL_ARRAY_SIZE(extreme_coordinates)}, false);
+}
+
+TEST_CASE(core_context_stroke_invalid_geometry) {
+  test_context_geometry_coordinates({non_finite_coordinates, BL_ARRAY_SIZE(non_finite_coordinates)}, true);
+}
+
+TEST_CASE(core_context_stroke_extreme_geometry) {
+  test_context_geometry_coordinates({extreme_coordinates, BL_ARRAY_SIZE(extreme_coordinates)}, true);
+}
+
+TEST_CASE(core_context_extreme_geometry_clipping) {
+  const double distances[] = {1e12, 1e100};
+  const uint32_t thread_counts[] = {0, 2};
+  const BLRectI clip(4, 4, 24, 24);
+  const BLRgba32 color(0xFFFFFFFFu);
+
+  BLImage expected(32, 32, BL_FORMAT_PRGB32);
+  {
+    BLContext ctx(expected);
+    EXPECT_OK(ctx.clear_all());
+    EXPECT_OK(ctx.fill_rect(BLRectI(4, 8, 24, 8), color));
+    EXPECT_OK(ctx.fill_rect(BLRectI(4, 21, 24, 2), color));
+    EXPECT_OK(ctx.end());
+  }
+
+  for (double distance : distances) {
+    for (uint32_t thread_count : thread_counts) {
+      BLImage image(32, 32, BL_FORMAT_PRGB32);
+      BLContextCreateInfo options{};
+      options.thread_count = thread_count;
+
+      BLContext ctx;
+      EXPECT_OK(ctx.begin(image, options));
+      EXPECT_OK(ctx.clear_all());
+      EXPECT_OK(ctx.clip_to_rect(clip));
+      EXPECT_OK(ctx.set_stroke_width(2.0f));
+
+      BLPath rect;
+      EXPECT_OK(rect.add_rect(BLRect(-distance, 8.0, distance * 2.0, 8.0)));
+      EXPECT_OK(ctx.fill_path(rect, color));
+      EXPECT_OK(ctx.stroke_line(-distance, 22.0, distance, 22.0, color));
+      EXPECT_OK(ctx.flush(BL_CONTEXT_FLUSH_SYNC));
+      EXPECT_EQ(ctx.accumulated_error_flags(), BL_CONTEXT_ERROR_NO_FLAGS);
+      EXPECT_OK(ctx.end());
+      EXPECT_TRUE(image.equals(expected)).message("distance=%g, thread_count=%u", distance, thread_count);
+    }
   }
 }
 

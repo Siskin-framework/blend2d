@@ -15,14 +15,14 @@ namespace {
 class Dasher {
 public:
   BLSpan<const float> _array;
+  size_t _index = 0;
+  size_t _start_index = 0;
   double _tolerance;
   double _angle_param;
-  size_t _start_index = 0;
-  double _start_remaining = Math::inf<double>();
-  bool _start_on = true;
-
-  size_t _index = 0;
   double _remaining = 0.0;
+  double _start_remaining = Math::inf<double>();
+
+  bool _start_on = true;
   bool _on = true;
   bool _hold_first = false;
   bool _figure_output = false;

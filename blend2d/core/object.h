@@ -31,8 +31,8 @@
 //!
 //!     ... [padding] ...
 //!
-//!     uint8_t type; // Object type 'tttttt' combined with 'Z' and 'V' flags, which form 'ZVtttttt' byte.
-//!     uint8_t meta; // Object flags combined with 'aaaaa' field, which form 'DRIXaaaa' byte.
+//!     uint8_t type; // 'ZVtttttt' byte - object type 'Vtttttt' combined with 'Z' (zero) and 'V' (virtual) flags.
+//!     uint8_t meta; // 'DRaaaaaa' byte - object flags 'D' and 'R' combined with 'aaaaaa' payload field.
 //!   };
 //! };
 //! ```
@@ -54,16 +54,8 @@
 //!   - 'D' - Dynamic flag - when set the Impl pointer is valid.
 //!           When 'D' == '0' it means the object is in SSO mode, when 'D' == '1' it means it's in Dynamic mode (has a valid Impl).
 //!   - 'R' - Ref counted flag - can only be set when 'D' flag is set as well, otherwise it must remain '0'.
-//!   - 'I' - Used to mean 'immutable', but currently it's not used and it's reserved in Dynamic mode and used as SSO payload bit.
-//!   - 'X' - External data flag - only has meaning when 'D' flag is set, otherwise it can be used as SSO payload bit.
 //!   - 'a' - If the object is a container (BLArray, BLString) 'a' field always represents its size in SSO mode. In this case
-//!           it's accessed as a whole BYTE because both 'R' and 'D' bits would be zero and 'I' and 'X' bits are part of SSO
-//!           payload, so no masking is required to get SSO size in ALL cases.
-//!
-//! If the 'D' flag is '1' the whole byte cannot be touched by the object itself. The following payload fields are used by the
-//! implementation:
-//!
-//!   - 'X' - External data flag - the object holds external data.
+//!           it's accessed as a whole BYTE because both 'R' and 'D' must be zero in SSO case.
 //!
 //! Type Fields:
 //!
@@ -79,36 +71,36 @@
 //! Not all classes use all defined flags, here is a little overview:
 //!
 //! ```
-//! +--------------------------+---+---+---+---+---+---+
-//! | Type                     |SSO|Dyn|Ext|Imm|Vrt|Ref|
-//! +--------------------------+---+---+---+---+---+---+
-//! | BLVar {Null}             | 1 | 0 | 0 | 0 | 0 | 0 |
-//! | BLVar {Bool}             | 1 | 0 | 0 | 0 | 0 | 0 | 'SSO' - General SSO support (optimized when small)
-//! | BLVar {Int64}            | 1 | 0 | 0 | 0 | 0 | 0 | 'Dyn' - Dynamic Impl support.
-//! | BLVar {UInt64}           | 1 | 0 | 0 | 0 | 0 | 0 | 'Ext' - External data support.
-//! | BLVar {Double}           | 1 | 0 | 0 | 0 | 0 | 0 | 'Imm' - Immutable data support.
-//! | BLVar {BLRgba}           | 1 | 0 | 0 | 0 | 0 | 0 | 'Vrt' - Object provides virtual function table.
-//! | BLVar {BLRgba32}         | 1 | 0 | 0 | 0 | 0 | 0 | 'Ref' - Reference counting support.
-//! | BLVar {BLRgba64}         | 1 | 0 | 0 | 0 | 0 | 0 |
-//! | BLArray<T>               | x | x | x | x | 0 | x | '0'   - Never used
-//! | BLBitArray               | x | x | 0 | 0 | 0 | x | '1'   - Always used
-//! | BLContext                | 0 | 1 | 0 | 0 | 1 | x |
-//! | BLString                 | x | x | 0 | 0 | 0 | x |
-//! | BLPattern                | 0 | 1 | 0 | 0 | 0 | x |
-//! | BLGradient               | 0 | 1 | 0 | 0 | 0 | x |
-//! | BLPath                   | 0 | 1 | 0 | x | 0 | x |
-//! | BLImage                  | 0 | 1 | x | x | 0 | x |
-//! | BLImageCodec             | 0 | 1 | 0 | x | 1 | x |
-//! | BLImageDecoder           | 0 | 1 | 0 | 0 | 1 | x |
-//! | BLImageEncoder           | 0 | 1 | 0 | 0 | 1 | x |
-//! | BLFont                   | 0 | 1 | 0 | 0 | 0 | x |
-//! | BLFontFace               | 0 | 1 | 0 | x | 1 | x |
-//! | BLFontData               | 0 | 1 | x | x | 1 | x |
-//! | BLFontManager            | 0 | 1 | 0 | x | 1 | x |
-//! | BLFontFeatureSettings    | 1 | 1 | 0 | 0 | 0 | x |
-//! | BLFontVariationSettings  | 1 | 1 | 0 | 0 | 0 | x |
-//! | BLCoverageSet        | 0 | 1 | 0 | x | 0 | x |
-//! +--------------------------+---+---+---+---+---+---+
+//! +--------------------------+---+---+---+---+
+//! | Type                     |SSO|Dyn|Vrt|Ref|
+//! +--------------------------+---+---+---+---+
+//! | BLString                 | x | x | 0 | x |
+//! | BLVar {Null}             | 1 | 0 | 0 | 0 |
+//! | BLVar {Bool}             | 1 | 0 | 0 | 0 | 'SSO' - General SSO support (optimized when small)
+//! | BLVar {Int64}            | 1 | 0 | 0 | 0 | 'Dyn' - Dynamic Impl support.
+//! | BLVar {UInt64}           | 1 | 0 | 0 | 0 | 'Ext' - External data support.
+//! | BLVar {Double}           | 1 | 0 | 0 | 0 | 'Imm' - Immutable data support.
+//! | BLVar {BLRgba}           | 1 | 0 | 0 | 0 | 'Vrt' - Object provides virtual function table.
+//! | BLVar {BLRgba32}         | 1 | 0 | 0 | 0 | 'Ref' - Reference counting support.
+//! | BLVar {BLRgba64}         | 1 | 0 | 0 | 0 |
+//! | BLArray<T>               | x | x | 0 | x | '0'   - Never used
+//! | BLBitArray               | x | x | 0 | x | '1'   - Always used
+//! | BLCoverageSet            | 0 | 1 | 0 | x |
+//! | BLPattern                | 0 | 1 | 0 | x |
+//! | BLGradient               | 0 | 1 | 0 | x |
+//! | BLPath                   | 0 | 1 | 0 | x |
+//! | BLImage                  | 0 | 1 | 0 | x |
+//! | BLFont                   | 0 | 1 | 0 | x |
+//! | BLFontFeatureSettings    | 1 | 1 | 0 | x |
+//! | BLFontVariationSettings  | 1 | 1 | 0 | x |
+//! | BLContext                | 0 | 1 | 1 | x |
+//! | BLFontFace               | 0 | 1 | 1 | x |
+//! | BLFontData               | 0 | 1 | 1 | x |
+//! | BLFontManager            | 0 | 1 | 1 | x |
+//! | BLImageCodec             | 0 | 1 | 1 | x |
+//! | BLImageDecoder           | 0 | 1 | 1 | x |
+//! | BLImageEncoder           | 0 | 1 | 1 | x |
+//! +--------------------------+---+---+---+---+
 //! ```
 
 //! \addtogroup bl_object
@@ -119,6 +111,9 @@
 
 //! Object type identifier.
 BL_DEFINE_ENUM(BLObjectType) {
+  // Non-Virtual Object Types
+  // ------------------------
+
   //! Object is \ref BLString.
   BL_OBJECT_TYPE_STRING = 0,
   //! Object is \ref BLArray<T> where `T` matches 8-bit signed integral type.
@@ -168,50 +163,53 @@ BL_DEFINE_ENUM(BLObjectType) {
   //! Object is \ref BLArray<T> where `T` is a BLObject-compatible type.
   BL_OBJECT_TYPE_ARRAY_OBJECT = 23,
 
-  //! Object is `Null` (can be used as style).
-  BL_OBJECT_TYPE_NULL = 32,
-  //! Object represents a \ref BLRgba32 value stored as 32-bit integer in `0xAARRGGBB` form.
-  BL_OBJECT_TYPE_RGBA32 = 33,
-  //! Object represents a \ref BLRgba64 value stored as 64-bit integer in `0xAAAARRRRGGGGBBBB` form.
-  BL_OBJECT_TYPE_RGBA64 = 34,
-  //! Object represents a \ref BLRgba value stored as four 32-bit floating point components (can be used as Style).
-  BL_OBJECT_TYPE_RGBA = 35,
-  //! Object is \ref BLGradient (can be used as style).
-  BL_OBJECT_TYPE_GRADIENT = 36,
-  //! Object is \ref BLPattern (can be used as style).
-  BL_OBJECT_TYPE_PATTERN = 37,
-
-  //! Object represents a boolean value.
-  BL_OBJECT_TYPE_BOOL = 40,
-  //! Object represents a 64-bit signed integer value.
-  BL_OBJECT_TYPE_INT64 = 41,
-  //! Object represents a 64-bit unsigned integer value.
-  BL_OBJECT_TYPE_UINT64 = 42,
-  //! Object represents a 64-bit floating point value.
-  BL_OBJECT_TYPE_FLOAT64 = 43,
-
-  //! Object is \ref BLImage.
-  BL_OBJECT_TYPE_IMAGE = 45,
-
-  //! Object is \ref BLFont.
-  BL_OBJECT_TYPE_FONT = 46,
-  //! Object is \ref BLFontFeatureSettings.
-  BL_OBJECT_TYPE_FONT_FEATURE_SETTINGS = 47,
-  //! Object is \ref BLFontVariationSettings.
-  BL_OBJECT_TYPE_FONT_VARIATION_SETTINGS = 48,
-  //! Object is \ref BLGlyphBuffer.
-  BL_OBJECT_TYPE_GLYPH_BUFFER = 50,
-
   //! Object is \ref BLBitArray.
-  BL_OBJECT_TYPE_BIT_ARRAY = 57,
+  BL_OBJECT_TYPE_BIT_ARRAY = 32,
   //! Object is \ref BLCoverageSet.
-  BL_OBJECT_TYPE_COVERAGE_SET = 59,
+  BL_OBJECT_TYPE_COVERAGE_SET = 33,
 
   //! Object is \ref BLPath.
-  BL_OBJECT_TYPE_PATH = 62,
-
+  BL_OBJECT_TYPE_PATH_D = 34,
   //! Object is \ref BLStrokeOptions.
-  BL_OBJECT_TYPE_STROKE_OPTIONS = 63,
+  BL_OBJECT_TYPE_STROKE_OPTIONS = 36,
+
+  //! Object is \ref BLImage.
+  BL_OBJECT_TYPE_IMAGE = 39,
+
+  //! Object is \ref BLFont.
+  BL_OBJECT_TYPE_FONT = 40,
+  //! Object is \ref BLFontFeatureSettings.
+  BL_OBJECT_TYPE_FONT_FEATURE_SETTINGS = 41,
+  //! Object is \ref BLFontVariationSettings.
+  BL_OBJECT_TYPE_FONT_VARIATION_SETTINGS = 42,
+
+  //! Object represents a boolean value.
+  BL_OBJECT_TYPE_BOOL = 44,
+  //! Object represents a 64-bit signed integer value.
+  BL_OBJECT_TYPE_INT64 = 45,
+  //! Object represents a 64-bit unsigned integer value.
+  BL_OBJECT_TYPE_UINT64 = 46,
+  //! Object represents a 64-bit floating point value.
+  BL_OBJECT_TYPE_FLOAT64 = 47,
+
+  //! Object is `Null` (can be used as style).
+  BL_OBJECT_TYPE_NULL = 48,
+  //! Object represents a \ref BLRgba32 value stored as 32-bit integer in `0xAARRGGBB` form.
+  BL_OBJECT_TYPE_RGBA32 = 49,
+  //! Object represents a \ref BLRgba64 value stored as 64-bit integer in `0xAAAARRRRGGGGBBBB` form.
+  BL_OBJECT_TYPE_RGBA64 = 50,
+  //! Object represents a \ref BLRgba value stored as four 32-bit floating point components (can be used as Style).
+  BL_OBJECT_TYPE_RGBA = 51,
+  //! Object is \ref BLGradient (can be used as style).
+  BL_OBJECT_TYPE_GRADIENT = 52,
+  //! Object is \ref BLPattern (can be used as style).
+  BL_OBJECT_TYPE_PATTERN = 53,
+
+  //! Object is \ref BLGlyphBuffer.
+  BL_OBJECT_TYPE_GLYPH_BUFFER = 63,
+
+  // Virtual Object Types
+  // --------------------
 
   //! Object is \ref BLContext.
   BL_OBJECT_TYPE_CONTEXT = 64,
@@ -239,9 +237,9 @@ BL_DEFINE_ENUM(BLObjectType) {
   BL_OBJECT_TYPE_MAX_ARRAY = 23,
 
   //! Minimum object type identifier that can be used as a style.
-  BL_OBJECT_TYPE_MIN_STYLE = 32,
+  BL_OBJECT_TYPE_MIN_STYLE = 48,
   //! Maximum object type identifier that can be used as a style.
-  BL_OBJECT_TYPE_MAX_STYLE = 37,
+  BL_OBJECT_TYPE_MAX_STYLE = 53,
 
   //! Minimum object type identifier of an object with virtual function table.
   BL_OBJECT_TYPE_MIN_VIRTUAL = 64,
@@ -450,8 +448,6 @@ union BL_ALIGN_TYPE(BLObjectDetail, 16) {
 
   //! Tests whether the object detail represents `BLString`.
   [[nodiscard]] BL_INLINE_CONSTEXPR bool is_string() const noexcept { return type() == BL_OBJECT_TYPE_STRING; }
-  //! Tests whether the object detail represents a `BLBitArray`.
-  [[nodiscard]] BL_INLINE_CONSTEXPR bool is_bit_array() const noexcept { return type() == BL_OBJECT_TYPE_BIT_ARRAY; }
 
   //! Tests whether the object detail represents a `BLArray<int8_t>`.
   [[nodiscard]] BL_INLINE_CONSTEXPR bool is_array_i8() const noexcept { return type() == BL_OBJECT_TYPE_ARRAY_INT8; }
@@ -476,6 +472,26 @@ union BL_ALIGN_TYPE(BLObjectDetail, 16) {
   //! Tests whether the object detail represents a `BLArray<BLObject|BLVar>`.
   [[nodiscard]] BL_INLINE_CONSTEXPR bool is_array_obj() const noexcept { return type() == BL_OBJECT_TYPE_ARRAY_OBJECT; }
 
+  //! Tests whether the object detail represents a `BLBitArray`.
+  [[nodiscard]] BL_INLINE_CONSTEXPR bool is_bit_array() const noexcept { return type() == BL_OBJECT_TYPE_BIT_ARRAY; }
+  //! Tests whether the object detail represents a `BLCoverageSet`.
+  [[nodiscard]] BL_INLINE_CONSTEXPR bool is_coverage_set() const noexcept { return type() == BL_OBJECT_TYPE_COVERAGE_SET; }
+
+  //! Tests whether the object detail represents `BLPath`.
+  [[nodiscard]] BL_INLINE_CONSTEXPR bool is_path() const noexcept { return type() == BL_OBJECT_TYPE_PATH_D; }
+  //! Tests whether the object detail represents `BLStrokeOptions`.
+  [[nodiscard]] BL_INLINE_CONSTEXPR bool is_stroke_options() const noexcept { return type() == BL_OBJECT_TYPE_STROKE_OPTIONS; }
+
+  //! Tests whether the object detail represents `BLImage`.
+  [[nodiscard]] BL_INLINE_CONSTEXPR bool is_image() const noexcept { return type() == BL_OBJECT_TYPE_IMAGE; }
+
+  //! Tests whether the object detail represents `BLFont`.
+  [[nodiscard]] BL_INLINE_CONSTEXPR bool is_font() const noexcept { return type() == BL_OBJECT_TYPE_FONT; }
+  //! Tests whether the object detail represents `BLFontFeatureSettings`.
+  [[nodiscard]] BL_INLINE_CONSTEXPR bool is_font_feature_settings() const noexcept { return type() == BL_OBJECT_TYPE_FONT_FEATURE_SETTINGS; }
+  //! Tests whether the object detail represents `BLFontVariationSettings`.
+  [[nodiscard]] BL_INLINE_CONSTEXPR bool is_font_variation_settings() const noexcept { return type() == BL_OBJECT_TYPE_FONT_VARIATION_SETTINGS; }
+
   //! Tests whether the object detail represents a boxed `bool` value.
   [[nodiscard]] BL_INLINE_CONSTEXPR bool is_bool() const noexcept { return type() == BL_OBJECT_TYPE_BOOL; }
   //! Tests whether the object detail represents a boxed `int64_t` value.
@@ -484,17 +500,6 @@ union BL_ALIGN_TYPE(BLObjectDetail, 16) {
   [[nodiscard]] BL_INLINE_CONSTEXPR bool is_uint64() const noexcept { return type() == BL_OBJECT_TYPE_UINT64; }
   //! Tests whether the object detail represents a boxed `double` value.
   [[nodiscard]] BL_INLINE_CONSTEXPR bool is_float64() const noexcept { return type() == BL_OBJECT_TYPE_FLOAT64; }
-
-  //! Tests whether the object detail represents `BLFont`.
-  [[nodiscard]] BL_INLINE_CONSTEXPR bool is_font() const noexcept { return type() == BL_OBJECT_TYPE_FONT; }
-  //! Tests whether the object detail represents `BLFontFeatureSettings`.
-  [[nodiscard]] BL_INLINE_CONSTEXPR bool is_font_feature_settings() const noexcept { return type() == BL_OBJECT_TYPE_FONT_FEATURE_SETTINGS; }
-  //! Tests whether the object detail represents `BLFontVariationSettings`.
-  [[nodiscard]] BL_INLINE_CONSTEXPR bool is_font_variation_settings() const noexcept { return type() == BL_OBJECT_TYPE_FONT_VARIATION_SETTINGS; }
-  //! Tests whether the object detail represents `BLGlyphBuffer`.
-  [[nodiscard]] BL_INLINE_CONSTEXPR bool is_glyph_buffer() const noexcept { return type() == BL_OBJECT_TYPE_GLYPH_BUFFER; }
-  //! Tests whether the object detail represents a `BLCoverageSet`.
-  [[nodiscard]] BL_INLINE_CONSTEXPR bool is_coverage_set() const noexcept { return type() == BL_OBJECT_TYPE_COVERAGE_SET; }
 
   //! Tests whether the object detail represents a null value.
   [[nodiscard]] BL_INLINE_CONSTEXPR bool is_null() const noexcept { return type() == BL_OBJECT_TYPE_NULL; }
@@ -509,18 +514,13 @@ union BL_ALIGN_TYPE(BLObjectDetail, 16) {
   //! Tests whether the object detail represents `BLPattern.`
   [[nodiscard]] BL_INLINE_CONSTEXPR bool is_pattern() const noexcept { return type() == BL_OBJECT_TYPE_PATTERN; }
 
-  //! Tests whether the object detail represents `BLImage`.
-  [[nodiscard]] BL_INLINE_CONSTEXPR bool is_image() const noexcept { return type() == BL_OBJECT_TYPE_IMAGE; }
-
-  //! Tests whether the object detail represents `BLPath`.
-  [[nodiscard]] BL_INLINE_CONSTEXPR bool is_path() const noexcept { return type() == BL_OBJECT_TYPE_PATH; }
-  //! Tests whether the object detail represents `BLPathEffect`.
-  [[nodiscard]] BL_INLINE_CONSTEXPR bool is_path_effect() const noexcept { return type() == BL_OBJECT_TYPE_PATH_EFFECT; }
-  //! Tests whether the object detail represents `BLStrokeOptions`.
-  [[nodiscard]] BL_INLINE_CONSTEXPR bool is_stroke_options() const noexcept { return type() == BL_OBJECT_TYPE_STROKE_OPTIONS; }
+  //! Tests whether the object detail represents `BLGlyphBuffer`.
+  [[nodiscard]] BL_INLINE_CONSTEXPR bool is_glyph_buffer() const noexcept { return type() == BL_OBJECT_TYPE_GLYPH_BUFFER; }
 
   //! Tests whether the object detail represents `BLContext`.
   [[nodiscard]] BL_INLINE_CONSTEXPR bool is_context() const noexcept { return type() == BL_OBJECT_TYPE_CONTEXT; }
+  //! Tests whether the object detail represents `BLPathEffect`.
+  [[nodiscard]] BL_INLINE_CONSTEXPR bool is_path_effect() const noexcept { return type() == BL_OBJECT_TYPE_PATH_EFFECT; }
   //! Tests whether the object detail represents `BLImageCodec`.
   [[nodiscard]] BL_INLINE_CONSTEXPR bool is_image_codec() const noexcept { return type() == BL_OBJECT_TYPE_IMAGE_CODEC; }
   //! Tests whether the object detail represents `BLImageDecoder`.
@@ -536,6 +536,8 @@ union BL_ALIGN_TYPE(BLObjectDetail, 16) {
 
   //! Tests whether the object detail represents a `BLArray<T>` storing any supported type.
   [[nodiscard]] BL_INLINE_CONSTEXPR bool is_array() const noexcept { return is_type_between(BL_OBJECT_TYPE_MIN_ARRAY, BL_OBJECT_TYPE_MAX_ARRAY); }
+  //! Tests whether the object detail represents a boxed int64_t` or `uint64_t` value.
+  [[nodiscard]] BL_INLINE_CONSTEXPR bool is_integer() const noexcept { return is_type_between(BL_OBJECT_TYPE_INT64, BL_OBJECT_TYPE_UINT64); }
   //! Tests whether the object detail represents a style that can be passed to the rendering context.
   [[nodiscard]] BL_INLINE_CONSTEXPR bool is_style() const noexcept { return is_type_between(BL_OBJECT_TYPE_MIN_STYLE, BL_OBJECT_TYPE_MAX_STYLE); }
 

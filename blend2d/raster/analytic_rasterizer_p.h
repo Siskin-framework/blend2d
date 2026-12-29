@@ -89,9 +89,11 @@ static BL_INLINE void acc_err_multi_step(AccT& acc, IterT& iter, const IterT& st
   i -= int64_t(uint64_t(step) * uint32_t(count));
 
   if (i < 0) {
-    int n = int(((uint64_t(-i) + U(correction) - 1u) / uint64_t(correction)));
-    acc += AccT(n);
-    i += int64_t(correction) * n;
+    // Round the deficit up to a whole correction, then use the remainder to recover the error.
+    uint64_t dividend = uint64_t(-i) - 1u;
+    U divisor = U(correction);
+    acc += AccT(dividend / divisor + 1u);
+    i = divisor - 1u - U(dividend % divisor);
   }
 
   iter = IterT(i);
@@ -376,74 +378,52 @@ struct AnalyticRasterizer : public AnalyticState {
 
     if (!(_flags & kFlagVertOrSingle)) {
       int ny = y_target - _ey0;
+      bool is_steep = _dy >= _dx;
 
       _xDlt += _xLift * (ny - 1);
       acc_err_multi_step(_xDlt, _xErr, _xRem, _dy, ny - 1);
 
+      int nx;
       if (_flags & kFlagRightToLeft) {
-        _fx0 -= _xDlt;
-        if (_fx0 < 0) {
-          int nx = -(_fx0 >> A8Info::kShift);
-          BL_ASSERT(nx <= _ex0 - _ex1);
-          _ex0 -= nx;
-          _fx0 &= A8Info::kMask;
-
-          acc_err_multi_step(_yDlt, _yErr, _yRem, _dx, nx);
-          _yDlt += _yLift * nx;
-        }
-
-        if (!(_dy >= _dx)) {
-          if (!_fx0) {
-            _fx0 = A8Info::kScale;
-            _ex0--;
-
-            acc_err_step(_yDlt, _yErr, _yRem, _dx);
-            _yDlt += _yLift;
-          }
-        }
-
-        if (y_target == _ey1 && _dy >= _dx) {
-          _fy1 = _savedFy1;
-          _xDlt = ((_ex0 - _ex1) << A8Info::kShift) + _fx0 - _fx1;
-          BL_ASSERT(_xDlt >= 0);
-        }
-        else {
-          _xDlt = _xLift;
-          acc_err_step(_xDlt, _xErr, _xRem, _dy);
-        }
+        // Shallow right-to-left edges represent an exact boundary in the cell to its left.
+        int bias = !is_steep;
+        int x = _fx0 - _xDlt - bias;
+        nx = -(x >> A8Info::kShift);
+        _fx0 = (x & int(A8Info::kMask)) + bias;
+        BL_ASSERT(nx <= _ex0 - _ex1 + (_fx0 == int(A8Info::kScale)));
+        _ex0 -= nx;
       }
       else {
-        _fx0 += _xDlt;
-        if (_fx0 >= int(A8Info::kScale)) {
-          int nx = (_fx0 >> A8Info::kShift);
-          BL_ASSERT(nx <= _ex1 - _ex0);
-          _ex0 += nx;
-          _fx0 &= A8Info::kMask;
-
-          acc_err_multi_step(_yDlt, _yErr, _yRem, _dx, nx);
-          _yDlt += _yLift * nx;
-        }
-
-        if (y_target == _ey1 && _dy >= _dx) {
-          _fy1 = _savedFy1;
-          _xDlt = ((_ex1 - _ex0) << A8Info::kShift) + _fx1 - _fx0;
-          BL_ASSERT(_xDlt >= 0);
-        }
-        else {
-          _xDlt = _xLift;
-          acc_err_step(_xDlt, _xErr, _xRem, _dy);
-        }
+        int x = _fx0 + _xDlt;
+        nx = x >> A8Info::kShift;
+        BL_ASSERT(nx <= _ex1 - _ex0);
+        _ex0 += nx;
+        _fx0 = x & int(A8Info::kMask);
       }
 
-      if (_dy >= _dx) {
+      if (nx) {
+        _yDlt += _yLift * nx;
+        acc_err_multi_step(_yDlt, _yErr, _yRem, _dx, nx);
+      }
+
+      if (is_steep) {
         _yDlt &= A8Info::kMask;
       }
       else {
-        int y = ny;
-        if (_flags & kFlagInitialScanline)
-          y--;
+        int y = ny - bool(_flags & kFlagInitialScanline);
         _yDlt -= y * int(A8Info::kScale);
         BL_ASSERT(_yDlt >= 0);
+      }
+
+      if (is_steep && y_target == _ey1) {
+        _fy1 = _savedFy1;
+        int remaining = axl::shl(_ex1 - _ex0, A8Info::kShift) + _fx1 - _fx0;
+        _xDlt = (_flags & kFlagRightToLeft) ? -remaining : remaining;
+        BL_ASSERT(_xDlt >= 0);
+      }
+      else {
+        _xDlt = _xLift;
+        acc_err_step(_xDlt, _xErr, _xRem, _dy);
       }
     }
     else {
@@ -933,24 +913,34 @@ HorzRightToLeftInside:
               int fx_local = x_local & int(A8Info::kMask);
 
               bit_fill<OPTIONS>(bit_ptr, unsigned(ex_local) / BL_PIPE_PIXELS_PER_ONE_BIT, unsigned(_ex0) / BL_PIPE_PIXELS_PER_ONE_BIT);
-              area = cover * uint32_t(_fx0);
+              uint32_t pending = 0;
 
-              while (_ex0 != ex_local) {
-                cell_merge(cell_ptr, _ex0, cover, area);
+              if (_ex0 != ex_local) {
+                area = cover * uint32_t(_fx0);
+                cell_add(cell_ptr, _ex0 + 1, area);
+                pending = axl::shl(cover, 9) - area;
 
-                cover = uint32_t(_yLift);
-                acc_err_step(cover, _yErr, _yRem, _dx);
-                _yDlt += int32_t(cover);
+                // Carry the left contribution into the next iteration so each shared cell is updated once.
+                for (;;) {
+                  cover = uint32_t(_yLift);
+                  acc_err_step(cover, _yErr, _yRem, _dx);
+                  _yDlt += int32_t(cover);
+                  cover = apply_sign_mask(cover);
 
-                cover = apply_sign_mask(cover);
-                area = cover * A8Info::kScale;
+                  if (--_ex0 == ex_local)
+                    break;
 
-                _ex0--;
+                  // A full-width cell contributes the same area to both entries.
+                  area = cover * A8Info::kScale;
+                  cell_add(cell_ptr, _ex0 + 1, pending + area);
+                  pending = area;
+                }
               }
 
               cover += apply_sign_mask(uint32_t(_fy1 - _yDlt));
               area = cover * (uint32_t(fx_local) + A8Info::kScale);
-              cell_merge(cell_ptr, _ex0, cover, area);
+              cell_add(cell_ptr, _ex0, axl::shl(cover, 9) - area);
+              cell_add(cell_ptr, _ex0 + 1, pending + area);
 
               if (fx_local == 0) {
                 _yDlt += _yLift;
@@ -1076,24 +1066,33 @@ HorzLeftToRightInside:
               int fx_local = ((x_local - 1) & int(A8Info::kMask)) + 1;
 
               bit_fill<OPTIONS>(bit_ptr, unsigned(_ex0) / BL_PIPE_PIXELS_PER_ONE_BIT, unsigned(ex_local) / BL_PIPE_PIXELS_PER_ONE_BIT);
-              area = cover * (uint32_t(_fx0) + A8Info::kScale);
+              uint32_t pending = 0;
 
-              while (_ex0 != ex_local) {
-                cell_merge(cell_ptr, _ex0, cover, area);
+              if (_ex0 != ex_local) {
+                area = cover * (uint32_t(_fx0) + A8Info::kScale);
+                cell_add(cell_ptr, _ex0, axl::shl(cover, 9) - area);
+                pending = area;
 
-                cover = uint32_t(_yLift);
-                acc_err_step(cover, _yErr, _yRem, _dx);
-                _yDlt += int32_t(cover);
+                // Carry the right contribution into the next iteration so each shared cell is updated once.
+                for (;;) {
+                  cover = uint32_t(_yLift);
+                  acc_err_step(cover, _yErr, _yRem, _dx);
+                  _yDlt += int32_t(cover);
+                  cover = apply_sign_mask(cover);
 
-                cover = apply_sign_mask(cover);
-                area = cover * A8Info::kScale;
+                  if (++_ex0 == ex_local)
+                    break;
 
-                _ex0++;
+                  area = cover * A8Info::kScale;
+                  cell_add(cell_ptr, _ex0, pending + area);
+                  pending = area;
+                }
               }
 
               cover += apply_sign_mask(uint32_t(_fy1 - _yDlt));
               area = cover * uint32_t(fx_local);
-              cell_merge(cell_ptr, _ex0, cover, area);
+              cell_add(cell_ptr, _ex0, pending + axl::shl(cover, 9) - area);
+              cell_add(cell_ptr, _ex0 + 1, area);
 
               if (fx_local == A8Info::kScale) {
                 _yDlt += _yLift;

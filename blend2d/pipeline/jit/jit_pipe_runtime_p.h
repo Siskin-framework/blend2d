@@ -102,9 +102,9 @@ public:
   BL_INLINE void set_logger_enabled(bool value) noexcept { _logger_enabled = value; }
 
   FillFunc _compile_fill_func(uint32_t signature) noexcept;
-
-  static axl::Wrap<JITPipeRuntime> _global;
 };
+
+extern axl::Wrap<JITPipeRuntime> jit_rt;
 
 } // {bl::Pipeline::JIT}
 

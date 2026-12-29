@@ -682,6 +682,81 @@ static BL_INLINE size_t cubic_roots(double dst[3], double a, double b, double c,
 
 //! \}
 
+// Inf/NaN Checker
+// ===============
+
+//! Checks whether any value seen was either Inf, -Inf, or NaN.
+class InfNaNChecker {
+public:
+  double _acc = 0u;
+
+  BL_INLINE_NODEBUG void _accumulate(uint64_t bits) noexcept {
+    _acc = std::bit_cast<double>(std::bit_cast<uint64_t>(_acc) | bits);
+  }
+
+  BL_INLINE_NODEBUG void reset() noexcept { _acc = 0u; }
+
+  BL_INLINE_NODEBUG void accumulate(double v0) noexcept {
+    _accumulate(std::bit_cast<uint64_t>(v0 - v0));
+  }
+
+  BL_INLINE_NODEBUG void accumulate(double v0, double v1) noexcept {
+    _accumulate(std::bit_cast<uint64_t>(v0 - v0) | std::bit_cast<uint64_t>(v1 - v1));
+  }
+
+  BL_INLINE_NODEBUG void accumulate(double v0, double v1, double v2) noexcept {
+    _accumulate(std::bit_cast<uint64_t>(v0 - v0) | std::bit_cast<uint64_t>(v1 - v1));
+    _accumulate(std::bit_cast<uint64_t>(v2 - v2));
+  }
+
+  BL_INLINE_NODEBUG void accumulate(double v0, double v1, double v2, double v3) noexcept {
+    _accumulate(std::bit_cast<uint64_t>(v0 - v0) | std::bit_cast<uint64_t>(v1 - v1));
+    _accumulate(std::bit_cast<uint64_t>(v2 - v2) | std::bit_cast<uint64_t>(v3 - v3));
+  }
+
+  BL_INLINE_NODEBUG void accumulate(const InfNaNChecker& other) noexcept {
+    _accumulate(std::bit_cast<uint64_t>(other._acc));
+  }
+
+  BL_INLINE_NODEBUG bool is_ok() const noexcept { return _acc == 0.0; }
+};
+
+//! Checks whether any value seen was either Inf, -Inf, or NaN.
+class InfNaNCheckerVec {
+public:
+  BLPoint _acc{};
+
+  BL_INLINE_NODEBUG void _accumulate(double bits) noexcept {
+    _acc.x = std::bit_cast<double>(std::bit_cast<uint64_t>(_acc.x) | std::bit_cast<uint64_t>(bits));
+  }
+
+  BL_INLINE_NODEBUG void _accumulate(const BLPoint& bits) noexcept {
+    _acc.x = std::bit_cast<double>(std::bit_cast<uint64_t>(_acc.x) | std::bit_cast<uint64_t>(bits.x));
+    _acc.y = std::bit_cast<double>(std::bit_cast<uint64_t>(_acc.y) | std::bit_cast<uint64_t>(bits.y));
+  }
+
+  BL_INLINE_NODEBUG void reset() noexcept { _acc = BLPoint{}; }
+
+  BL_INLINE_NODEBUG void accumulate(double scalar) noexcept {
+    _accumulate(scalar - scalar);
+  }
+
+  BL_INLINE_NODEBUG void accumulate(const InfNaNChecker& other) noexcept {
+    _accumulate(other._acc - other._acc);
+  }
+
+  BL_INLINE_NODEBUG void accumulate(const BLPoint& v0) noexcept {
+    _accumulate(v0 - v0);
+  }
+
+  BL_INLINE_NODEBUG void accumulate(const BLPoint& v0, const BLPoint& v1) noexcept {
+    _accumulate(v0 - v0);
+    _accumulate(v1 - v1);
+  }
+
+  BL_INLINE_NODEBUG bool is_ok() const noexcept { return _acc.x == _acc.y; }
+};
+
 } // {bl::Math}
 
 //! \}

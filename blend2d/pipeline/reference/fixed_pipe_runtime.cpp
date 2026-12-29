@@ -16,7 +16,7 @@ namespace bl::Pipeline {
 // FixedPipelineRuntime - Globals
 // ==============================
 
-axl::Wrap<PipeStaticRuntime> PipeStaticRuntime::_global;
+axl::Wrap<PipeStaticRuntime> static_rt;
 
 // FixedPipelineRuntime - Get
 // ==========================
@@ -347,5 +347,5 @@ PipeStaticRuntime::~PipeStaticRuntime() noexcept {}
 void bl_static_pipeline_rt_init([[maybe_unused]] BLRuntimeContext* rt) noexcept {
   using namespace bl;
 
-  bl::Pipeline::PipeStaticRuntime::_global.init();
+  bl::Pipeline::static_rt.init();
 }

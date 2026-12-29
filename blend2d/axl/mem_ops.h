@@ -19,7 +19,7 @@
 
 namespace bl {
 
-//! \addtogroup blend2d_axl
+//! \addtogroup axl
 //! \{
 
 // Memory Utilities - Aligned / Unaligned Memory Access

@@ -43,6 +43,11 @@ public:
   //! Context data used by pipelines (either the destination data or layer).
   Pipeline::ContextData ctx_data {};
 
+  //! Temporary paths.
+  BLPath tmp_path[4];
+  //! Temporary glyph buffer used by high-level text rendering calls.
+  BLGlyphBuffer glyph_buffer;
+
   //! Clip mode.
   uint8_t clip_mode {};
   //! Quantization shift of vertical coordinates - used to store quantized coordinates in command queue (aligned coordinates).
@@ -50,18 +55,13 @@ public:
   //! Quantization shift of vertical coordinates - used to store quantized coordinates in command queue (fractional coordinates).
   uint8_t _command_quantization_shift_fp;
   //! Reserved.
-  uint8_t reserved[2] {};
+  uint8_t reserved[5] {};
   //! Id of the worker that uses this WorkData.
   uint32_t _worker_id {};
   //! Band height.
   uint32_t _band_height {};
   //! Accumulated error flags.
   uint32_t _accumulated_error_flags {};
-
-  //! Temporary paths.
-  BLPath tmp_path[4];
-  //! Temporary glyph buffer used by high-level text rendering calls.
-  BLGlyphBuffer glyph_buffer;
 
   //! Arena memory used by the worker context.
   ArenaAllocator work_zone;

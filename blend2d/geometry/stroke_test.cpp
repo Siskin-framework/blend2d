@@ -32,6 +32,55 @@ TEST_CASE(geometry_stroke_pathological) {
   EXPECT_LE(stroked.vertex_count(), 40u);
 }
 
+static void test_stroked_path_invalid_geometry(bool dashed) noexcept {
+  const double largest = axl::max_value<double>();
+  const double values[] = {Math::nan<double>(), Math::inf<double>(), -Math::inf<double>(),
+                           1e200, -1e200, largest, -largest};
+  BLStrokeOptions options;
+  EXPECT_OK(options.set_width(2.0f));
+  if (dashed) {
+    const float dashes[] = {3.0f, 2.0f};
+    EXPECT_OK(options.set_dash_array(dashes, BL_ARRAY_SIZE(dashes)));
+  }
+
+  BLPath existing;
+  EXPECT_OK(existing.add_rect(BLRect(0.0, 0.0, 4.0, 4.0)));
+
+  for (double value : values) {
+    BLPath input;
+    EXPECT_OK(input.move_to(6.0, 6.0));
+    EXPECT_OK(input.line_to(10.0, 20.0));
+    EXPECT_OK(input.line_to(value, 16.0));
+
+    BLPath outline(existing);
+    BLResult result = outline.add_stroked_path(input, options, bl_default_approximation_options);
+    if (dashed) {
+      // These inputs have either a non-finite vertex or a segment length that overflows.
+      EXPECT_EQ(result, BL_ERROR_INVALID_GEOMETRY).message("coordinate=%g", value);
+    }
+    else {
+      EXPECT_TRUE(result == BL_SUCCESS || result == BL_ERROR_INVALID_GEOMETRY).message("coordinate=%g", value);
+    }
+
+    if (result == BL_ERROR_INVALID_GEOMETRY) {
+      EXPECT_TRUE(outline.equals(existing)).message("coordinate=%g", value);
+    }
+    else {
+      for (size_t i = 0; i < outline.vertex_count(); i++) {
+        EXPECT_TRUE(Math::is_finite(outline.vertex_data()[i])).message("coordinate=%g, vertex=%zu", value, i);
+      }
+    }
+  }
+}
+
+TEST_CASE(geometry_stroke_invalid_geometry) {
+  test_stroked_path_invalid_geometry(false);
+}
+
+TEST_CASE(geometry_stroke_dashed_invalid_geometry) {
+  test_stroked_path_invalid_geometry(true);
+}
+
 TEST_CASE(geometry_stroke_cubic_degenerate_quad) {
   // Issue #269: the first approximating quadratic reverses along an almost straight line. The generated
   // quadratic must receive the same degeneracy handling as a quadratic path command, before offsetting.

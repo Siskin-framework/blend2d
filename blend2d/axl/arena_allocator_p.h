@@ -271,13 +271,18 @@ public:
   [[nodiscard]]
   BL_INLINE void* alloc(size_t size, size_t alignment) noexcept {
     BL_ASSERT(axl::is_power_of_2(alignment));
-    uint8_t* ptr = axl::align_up(_ptr, alignment);
+    BL_ASSERT(size <= static_cast<size_t>(INTPTR_MAX)); // Signed arithmetic is required.
 
-    if (size > (size_t)(_end - ptr))
+    uintptr_t ptr = reinterpret_cast<uintptr_t>(_ptr);
+    uintptr_t end = reinterpret_cast<uintptr_t>(_end);
+
+    ptr = axl::align_up(ptr, alignment);
+    if (BL_UNLIKELY(static_cast<intptr_t>(size) > static_cast<intptr_t>(end - ptr))) {
       return _alloc(size, alignment);
+    }
 
-    _ptr = ptr + size;
-    return static_cast<void*>(ptr);
+    _ptr = reinterpret_cast<uint8_t*>(ptr) + size;
+    return reinterpret_cast<void*>(ptr);
   }
 
   //! Allocates the requested memory specified by `size` without doing any checks.
@@ -300,7 +305,7 @@ public:
     BL_ASSERT(axl::is_power_of_2(alignment));
 
     uint8_t* ptr = axl::align_up(_ptr, alignment);
-    BL_ASSERT(size <= (size_t)(_end - ptr));
+    BL_ASSERT(ptr <= _end && size <= (size_t)(_end - ptr));
 
     _ptr = ptr + size;
     return static_cast<void*>(ptr);

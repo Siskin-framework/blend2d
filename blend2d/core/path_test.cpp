@@ -2432,6 +2432,85 @@ TEST_CASE(core_path_hit_test_fill_rules) {
   }
 }
 
+TEST_CASE(core_path_hit_test_quad_split_endpoint) {
+  // The crossing pair near the Y-minimum lies near x = 53.49, well away from both query points.
+  BLPath forward = BLPath::make_from_segments(
+    MoveTo{0, 4}, QuadTo{50, -19, 100, 1}, LineTo{100, 40}, LineTo{0, 40}, Close{});
+  BLPath reversed;
+  EXPECT_OK(reversed.add_reversed_path(forward));
+
+  for (const BLPath& path : {forward, reversed}) {
+    for (BLFillRule rule : {BL_FILL_RULE_NON_ZERO, BL_FILL_RULE_EVEN_ODD}) {
+      EXPECT_EQ(path.hit_test(BLPoint(10, -357.0 / 43.0), rule), BL_HIT_TEST_OUT);
+      EXPECT_EQ(path.hit_test(BLPoint(90, -357.0 / 43.0), rule), BL_HIT_TEST_OUT);
+    }
+  }
+}
+
+TEST_CASE(core_path_hit_test_conic_lower_endpoint) {
+  BLPath forward = BLPath::make_from_segments(
+    MoveTo{100, 12}, ConicTo{50, 0.25, 0, 0, 0.2},
+    LineTo{0, -10}, LineTo{200, -10}, LineTo{200, 12}, Close{});
+  BLPath reversed;
+  EXPECT_OK(reversed.add_reversed_path(forward));
+
+  for (const BLPath& path : {forward, reversed}) {
+    for (BLFillRule rule : {BL_FILL_RULE_NON_ZERO, BL_FILL_RULE_EVEN_ODD}) {
+      EXPECT_EQ(path.hit_test(BLPoint(50, 0), rule), BL_HIT_TEST_IN);
+      EXPECT_EQ(path.hit_test(BLPoint(-1, 0), rule), BL_HIT_TEST_OUT);
+    }
+  }
+}
+
+TEST_CASE(core_path_hit_test_cubic_lower_endpoint) {
+  BLPath forward = BLPath::make_from_segments(
+    MoveTo{100, 12}, CubicTo{67, 10, 33, 6, 0, 0},
+    LineTo{0, -10}, LineTo{200, -10}, LineTo{200, 12}, Close{});
+  BLPath reversed;
+  EXPECT_OK(reversed.add_reversed_path(forward));
+
+  for (const BLPath& path : {forward, reversed}) {
+    for (BLFillRule rule : {BL_FILL_RULE_NON_ZERO, BL_FILL_RULE_EVEN_ODD}) {
+      for (double y : {-1e-6, 0.0, 1e-6}) {
+        EXPECT_EQ(path.hit_test(BLPoint(50, y), rule), BL_HIT_TEST_IN);
+      }
+    }
+  }
+}
+
+TEST_CASE(core_path_hit_test_cubic_near_quadratic) {
+  // The cubic coefficient in Y is about -3.4e-11. At y = 2.576 the curve crosses x = 3.841801.
+  BLPath forward = BLPath::make_from_segments(
+    MoveTo{76.762099922811899, 60},
+    CubicTo{58.729833462042144, 42.540333075825941, 33.810499613755781, 22.540333075837168, 0, 0},
+    LineTo{200, 0}, LineTo{200, 60}, Close{});
+  BLPath reversed;
+  EXPECT_OK(reversed.add_reversed_path(forward));
+
+  for (const BLPath& path : {forward, reversed}) {
+    for (BLFillRule rule : {BL_FILL_RULE_NON_ZERO, BL_FILL_RULE_EVEN_ODD}) {
+      EXPECT_EQ(path.hit_test(BLPoint(3.84, 2.576), rule), BL_HIT_TEST_OUT);
+      EXPECT_EQ(path.hit_test(BLPoint(3.85, 2.576), rule), BL_HIT_TEST_IN);
+      EXPECT_EQ(path.hit_test(BLPoint(16.655, 2.576), rule), BL_HIT_TEST_IN);
+      EXPECT_EQ(path.hit_test(BLPoint(1, 0), rule), BL_HIT_TEST_IN);
+      EXPECT_EQ(path.hit_test(BLPoint(100, 60), rule), BL_HIT_TEST_OUT);
+    }
+  }
+}
+
+TEST_CASE(core_path_hit_test_cubic_flat_endpoint) {
+  // Here x(t) = 3t and y(t) = t^3. At y = 1e-90 the crossing is at x = 3e-30.
+  BLPath forward = BLPath::make_from_segments(
+    MoveTo{0, 0}, CubicTo{1, 0, 2, 0, 3, 1}, LineTo{4, 1}, LineTo{4, 0}, Close{});
+  BLPath reversed;
+  EXPECT_OK(reversed.add_reversed_path(forward));
+
+  for (const BLPath& path : {forward, reversed}) {
+    EXPECT_EQ(path.hit_test(BLPoint(2e-30, 1e-90), BL_FILL_RULE_NON_ZERO), BL_HIT_TEST_OUT);
+    EXPECT_EQ(path.hit_test(BLPoint(4e-30, 1e-90), BL_FILL_RULE_NON_ZERO), BL_HIT_TEST_IN);
+  }
+}
+
 TEST_CASE(core_path_hit_test_conic) {
   // A 90-degree circular arc is an exact conic (rational quadratic) with the
   // control point placed at the intersection of the endpoint tangents and a

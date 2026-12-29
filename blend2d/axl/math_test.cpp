@@ -382,6 +382,30 @@ TEST_CASE(math) {
   }
 }
 
+TEST_CASE(math_inf_nan_checker) {
+  double values[] = {
+    -1e300, -1e100, -1e10, -1.0, -0.0, 0.0, 1.0, 1e10, 1e100, 1e300, Math::inf<double>(), -Math::inf<double>(), Math::nan<double>()
+  };
+
+  for (double value : values) {
+    Math::InfNaNChecker checker;
+    checker.accumulate(value);
+    EXPECT_EQ(Math::is_finite(value), checker.is_ok());
+
+    checker.accumulate(0.0);
+    EXPECT_EQ(Math::is_finite(value), checker.is_ok());
+
+    checker.accumulate(Math::nan<double>());
+    EXPECT_FALSE(checker.is_ok());
+  }
+
+  Math::InfNaNChecker checker_all;
+  for (double value : values) {
+    checker_all.accumulate(value);
+  }
+  EXPECT_FALSE(checker_all.is_ok());
+}
+
 } // {bl::Tests}
 
 #endif // BL_TEST
